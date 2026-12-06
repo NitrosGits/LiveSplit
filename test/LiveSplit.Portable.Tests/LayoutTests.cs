@@ -65,6 +65,30 @@ public class LayoutTests
     }
 
     [Fact]
+    public void SavingChangesOnlyTheWindowSize()
+    {
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".lsl");
+        File.Copy(Fixture("dark.lsl"), path);
+        string before = File.ReadAllText(path);
+
+        using (OriginalLayout layout = OriginalLayout.Load(path))
+        {
+            layout.Save(path, 333, 444);
+        }
+
+        using OriginalLayout saved = OriginalLayout.Load(path);
+        Assert.Equal((333, 444), (saved.Width, saved.Height));
+        // The writer spells the name of the encoding in lower case, which means the same.
+        Assert.Equal(WithoutSize(before).Replace("UTF-8", "utf-8"), WithoutSize(File.ReadAllText(path)));
+        Assert.Equal(before, File.ReadAllText(path + ".bak"));
+        File.Delete(path);
+        File.Delete(path + ".bak");
+    }
+
+    private static string WithoutSize(string xml)
+        => System.Text.RegularExpressions.Regex.Replace(xml.ReplaceLineEndings("\n"), @"<(Vertical|Horizontal)(Width|Height)>[^<]*<", "<");
+
+    [Fact]
     public void AFileThatIsNoLayoutIsRefused()
     {
         string path = Path.GetTempFileName();

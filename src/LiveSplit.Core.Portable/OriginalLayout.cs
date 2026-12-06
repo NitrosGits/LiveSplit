@@ -39,9 +39,13 @@ public sealed class OriginalLayout : IDisposable
     private IntPtr timer;
     private RunSession session;
 
-    /// <summary>The size the window had on Windows.</summary>
-    public int Width { get; }
-    public int Height { get; }
+    /// <summary>The size of the window, as saved in the file.</summary>
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+
+    public string FilePath { get; private set; }
+
+    private XDocument document;
 
     /// <summary>Components of the layout that cannot be shown.</summary>
     public IReadOnlyList<string> Missing { get; }
@@ -88,13 +92,46 @@ public sealed class OriginalLayout : IDisposable
 
         try
         {
-            return new OriginalLayout(parsed, XDocument.Parse(text).Root);
+            XDocument document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
+            return new OriginalLayout(parsed, document.Root) { document = document, FilePath = Path.GetFullPath(path) };
         }
         catch
         {
             Layout_drop(parsed);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Saves the file as it was read, with only the window size brought up to date, so that
+    /// Windows still finds everything in it, including what cannot be shown here. An existing
+    /// file is replaced once the new one is written, and kept next to it as ".bak".
+    /// </summary>
+    public void Save(string path, int width, int height)
+    {
+        XElement root = document.Root;
+        string direction = (string)root.Element("Mode") == "Horizontal" ? "Horizontal" : "Vertical";
+        root.SetElementValue(direction + "Width", width);
+        root.SetElementValue(direction + "Height", height);
+
+        string temporary = path + ".tmp";
+        using (FileStream stream = File.Create(temporary))
+        {
+            document.Save(stream, SaveOptions.DisableFormatting);
+        }
+
+        if (File.Exists(path))
+        {
+            File.Replace(temporary, path, path + ".bak");
+        }
+        else
+        {
+            File.Move(temporary, path);
+        }
+
+        Width = width;
+        Height = height;
+        FilePath = Path.GetFullPath(path);
     }
 
     public void Follow(RunSession next)

@@ -59,6 +59,10 @@ internal sealed class MainWindow : Window
     private DockPanel body;
     private DateTime drawn;
 
+    private readonly string layoutSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "LiveSplit", "layout.txt");
+
     private HotkeyBindings bindings;
     private GlobalHotkeys hotkeys;
     private CommandServer server;
@@ -136,6 +140,8 @@ internal sealed class MainWindow : Window
         {
             Opened += (s, e) => Run(() => Load(path));
         }
+
+        Opened += (s, e) => RestoreLayout();
 
         // After loading, which clears the status line that may have to explain a failure.
         if (File.Exists(hotkeysSetting))
@@ -313,10 +319,14 @@ internal sealed class MainWindow : Window
             Submenu("Open Layout",
             [
                 Item("From File...", () => Run(OpenLayout), state.CurrentPhase == TimerPhase.NotRunning),
-                Choice("Default", layoutImage.Layout == null, CloseLayout),
+                Choice("Default", layoutImage.Layout == null, () =>
+                {
+                    CloseLayout();
+                    Remember(null);
+                }),
             ]),
-            Item("Save Layout", null, false),
-            Item("Save Layout As...", null, false),
+            Item("Save Layout", () => Run(() => SaveLayout(false)), layoutImage.Layout != null),
+            Item("Save Layout As...", () => Run(() => SaveLayout(true)), layoutImage.Layout != null),
             new Separator(),
             Item("Settings", () => Run(EditHotkeys)),
             Item("Language", null, false),
@@ -448,6 +458,14 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        if (ShowLayout(path))
+        {
+            Remember(path);
+        }
+    }
+
+    private bool ShowLayout(string path)
+    {
         OriginalLayout layout = null;
         try
         {
@@ -459,7 +477,7 @@ internal sealed class MainWindow : Window
             layout?.Dispose();
             Options.Log.Error(ex);
             status.Text = $"The layout could not be opened. {ex.Message}";
-            return;
+            return false;
         }
 
         layoutImage.Use(layout);
@@ -479,6 +497,81 @@ internal sealed class MainWindow : Window
                 }
             }, TimeSpan.FromSeconds(8));
         }
+
+        return true;
+    }
+
+    /// <summary>Opens the layout that was in use when the application was last closed.</summary>
+    private void RestoreLayout()
+    {
+        try
+        {
+            if (File.Exists(layoutSetting))
+            {
+                ShowLayout(File.ReadAllText(layoutSetting).Trim());
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Options.Log.Error(ex);
+        }
+    }
+
+    private void Remember(string layout)
+    {
+        try
+        {
+            if (layout == null)
+            {
+                File.Delete(layoutSetting);
+            }
+            else
+            {
+                File.WriteAllText(layoutSetting, layout);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Options.Log.Error(ex);
+            status.Text = "The choice of layout could not be remembered.";
+        }
+    }
+
+    private async Task SaveLayout(bool choose)
+    {
+        if (layoutImage.Layout is not { } layout)
+        {
+            return;
+        }
+
+        string path = layout.FilePath;
+        if (choose)
+        {
+            IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save Layout",
+                SuggestedFileName = Path.GetFileName(path),
+                DefaultExtension = "lsl",
+                FileTypeChoices = [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }],
+            });
+            path = file?.TryGetLocalPath();
+        }
+
+        if (path == null || layoutImage.Layout != layout)
+        {
+            return;
+        }
+
+        layout.Save(path, (int)Math.Round(layoutImage.Bounds.Width), (int)Math.Round(layoutImage.Bounds.Height));
+        Remember(layout.FilePath);
+        status.Text = "Layout saved";
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (status.Text == "Layout saved")
+            {
+                status.Text = "";
+            }
+        }, TimeSpan.FromSeconds(3));
     }
 
     private void CloseLayout()

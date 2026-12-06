@@ -108,7 +108,7 @@ Right click -> Share saves a screenshot, exports an Excel sheet, or opens a post
 
 The racetime.gg and SRL race menus list current races and open them in your browser. Joining a race from LiveSplit, with the timer following it, is not ported.
 
-Right click -> Open Layout shows a layout (.lsl) saved by LiveSplit on Windows, drawn by livesplit-core. It can look somewhat different, components such as Video, World Record and auto splitters are left out, and the layout is not remembered after closing.
+Right click -> Open Layout shows a layout (.lsl) saved by LiveSplit on Windows, drawn by livesplit-core. It can look somewhat different, components such as Video, World Record and auto splitters are left out. The layout is opened again at the next start. Save Layout writes the file as it was, with the current window size, and keeps the previous version as .bak.
 
 Saving over a splits file keeps its previous contents in a `.bak` file next to it.
 
