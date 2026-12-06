@@ -2,6 +2,9 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Threading.Tasks;
 using LiveSplit.Model.Comparisons;
 using LiveSplit.Model.RunFactories;
 using LiveSplit.Model.RunSavers;
@@ -47,6 +50,25 @@ public class RunSession
         using FileStream stream = File.OpenRead(path);
         var factory = new StandardFormatsRunFactory { Stream = stream, FilePath = path };
         return new RunSession(factory.Create(new StandardComparisonGeneratorsFactory()));
+    }
+
+    /// <summary>
+    /// Downloads splits. They belong to no file yet, so they count as unsaved.
+    /// </summary>
+    public static async Task<RunSession> Download(string url)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out Uri uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("That is not a web address. It should start with http:// or https://.");
+        }
+
+        // Far more than any splits file needs, but not enough to run out of memory.
+        using var client = new HttpClient { MaxResponseContentBufferSize = 64 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(30) };
+        using var stream = new MemoryStream(await client.GetByteArrayAsync(uri));
+        var factory = new StandardFormatsRunFactory { Stream = stream, FilePath = "" };
+        IRun run = factory.Create(new StandardComparisonGeneratorsFactory());
+        run.HasChanged = true;
+        return new RunSession(run);
     }
 
     /// <summary>
@@ -128,6 +150,38 @@ public class RunSession
         TimeSpan? delta = LiveSplitStateHelper.GetPreviousSegmentDelta(State, previous, comparison, method);
         return (false, delta,
             LiveSplitStateHelper.GetSplitColor(State, delta, previous, delta == null, true, comparison, method));
+    }
+
+    /// <returns>An editor for a copy of the run.</returns>
+    public RunEditor Edit()
+    {
+        return new RunEditor(Run, State.CurrentTimingMethod);
+    }
+
+    /// <summary>
+    /// Takes over the edits. Only possible between attempts.
+    /// </summary>
+    /// <returns>A session for the edited run, or this one if nothing was edited.</returns>
+    public RunSession Apply(RunEditor editor)
+    {
+        if (State.CurrentPhase != TimerPhase.NotRunning)
+        {
+            throw new InvalidOperationException("Splits can't be replaced during an attempt.");
+        }
+
+        if (!editor.Changed)
+        {
+            return this;
+        }
+
+        var next = new RunSession(editor.Run);
+        next.State.CurrentTimingMethod = State.CurrentTimingMethod;
+        if (editor.Run.Comparisons.Contains(State.CurrentComparison))
+        {
+            next.State.CurrentComparison = State.CurrentComparison;
+        }
+
+        return next;
     }
 
     private void RegenerateComparisons()

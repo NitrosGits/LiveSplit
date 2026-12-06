@@ -96,6 +96,12 @@ Turn on Control -> Global Hotkeys to use the hotkeys while another program has t
 - **macOS:** allow LiveSplit under System Settings -> Privacy & Security -> Accessibility, then restart it. When started with `dotnet run`, the permission belongs to the terminal instead. The packaged app is only ad-hoc signed, so after rebuilding it you may have to remove and add the permission again.
 - **Linux:** members of the `input` group get the keys read directly from the keyboard. Otherwise X11 is used, where the keys don't reach other programs, and under Wayland they are only seen while an X11 program has the focus.
 
+### Editing splits
+
+Right click -> Edit Splits, available while no attempt is running, changes the game and category, offset, attempt count, icons, segments and their personal best and best segment times. Speedrun.com details, custom comparisons, attempt history and auto splitters can't be edited yet.
+
+Right click -> Open Splits also opens splits from a web address, and edits the list of recent files.
+
 Saving over a splits file keeps its previous contents in a `.bak` file next to it.
 
 ## Auto Splitters

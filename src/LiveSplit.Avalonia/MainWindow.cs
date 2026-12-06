@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -136,7 +137,7 @@ internal sealed class MainWindow : Window
         return new WindowIcon(stream);
     }
 
-    private static Bitmap Decode(System.Drawing.Image icon)
+    internal static Bitmap Decode(System.Drawing.Image icon)
     {
         if (icon == null)
         {
@@ -239,9 +240,9 @@ internal sealed class MainWindow : Window
         }
 
         open.Add(Item("From File...", () => Run(Open)));
-        open.Add(Item("From URL...", null, false));
+        open.Add(Item("From URL...", () => Run(OpenFromUrl)));
         open.Add(new Separator());
-        open.Add(Item("Edit History", null, false));
+        open.Add(Item("Edit History", () => Run(EditHistory)));
 
         var control = new List<object>
         {
@@ -280,7 +281,7 @@ internal sealed class MainWindow : Window
 
         return
         [
-            Item("Edit Splits...", null, false),
+            Item("Edit Splits...", () => Run(EditSplits), state.CurrentPhase == TimerPhase.NotRunning),
             Submenu("Open Splits", open),
             Item("Save Splits", () => Run(() => Save())),
             Item("Save Splits As...", () => Run(() => Save(true))),
@@ -332,6 +333,37 @@ internal sealed class MainWindow : Window
     private static MenuItem Submenu(string header, List<object> items)
     {
         return new MenuItem { Header = header, ItemsSource = items };
+    }
+
+    private async Task EditSplits()
+    {
+        if (session.State.CurrentPhase != TimerPhase.NotRunning)
+        {
+            return;
+        }
+
+        // As for the hotkey settings, so that no key is kept from the editor.
+        StopHotkeys();
+        try
+        {
+            RunEditor editor = session.Edit();
+            if (await new SplitsEditor(editor) { Icon = Icon }.ShowDialog<bool>(this))
+            {
+                RunSession edited = session.Apply(editor);
+                if (edited != session)
+                {
+                    Show(edited);
+                    status.Text = "";
+                }
+            }
+        }
+        finally
+        {
+            if (File.Exists(hotkeysSetting))
+            {
+                StartHotkeys();
+            }
+        }
     }
 
     private async Task EditHotkeys()
@@ -415,6 +447,63 @@ internal sealed class MainWindow : Window
         if (await OfferToSave())
         {
             await Load(path);
+        }
+    }
+
+    private async Task OpenFromUrl()
+    {
+        // As for the other dialogs, so that no key is kept from the address.
+        StopHotkeys();
+        string url;
+        try
+        {
+            url = await new UrlDialog { Icon = Icon }.ShowDialog<string>(this);
+        }
+        finally
+        {
+            if (File.Exists(hotkeysSetting))
+            {
+                StartHotkeys();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        status.Text = "Downloading...";
+        RunSession downloaded;
+        try
+        {
+            downloaded = await RunSession.Download(url);
+        }
+        catch (Exception ex)
+        {
+            Options.Log.Error(ex);
+            status.Text = "";
+            string problem = ex switch
+            {
+                ArgumentException => ex.Message,
+                HttpRequestException or TaskCanceledException => $"The splits file couldn't be downloaded.\n{ex.Message}",
+                _ => "That was not recognized as a splits file.",
+            };
+            await Ask("Open Splits from URL", problem, "OK");
+            return;
+        }
+
+        status.Text = "";
+        if (await OfferToSave())
+        {
+            Show(downloaded);
+        }
+    }
+
+    private async Task EditHistory()
+    {
+        if (await new HistoryDialog(recent.Load()) { Icon = Icon }.ShowDialog<IReadOnlyList<string>>(this) is { } kept)
+        {
+            recent.Save(kept);
         }
     }
 

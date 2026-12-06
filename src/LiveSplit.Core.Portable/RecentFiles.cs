@@ -26,7 +26,14 @@ public class RecentFiles(string listPath)
     public void Add(string path)
     {
         string full = Path.GetFullPath(path);
-        string[] paths = [full, .. Load().Where(x => x != full).Take(Limit - 1)];
+        Save([full, .. Load().Where(x => x != full).Take(Limit - 1)]);
+    }
+
+    /// <summary>
+    /// Replaces the history, newest first.
+    /// </summary>
+    public void Save(IEnumerable<string> paths)
+    {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(listPath)));
