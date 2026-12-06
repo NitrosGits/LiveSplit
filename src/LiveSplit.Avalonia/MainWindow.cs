@@ -128,6 +128,47 @@ internal sealed class MainWindow : Window
         Closed += (s, e) => layoutImage.Use(null);
 
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
+
+        // As on Windows, there is no title bar: the window is dragged by any part of it,
+        // and resized by its edges. A click that does not move leaves everything as it
+        // was, and the right button opens the menu.
+        SystemDecorations = SystemDecorations.None;
+        PointerMoved += (s, e) =>
+        {
+            if (resizing is { } r)
+            {
+                ResizeTo(r, e);
+                return;
+            }
+
+            Cursor = EdgeCursor(EdgeAt(e.GetPosition(this)));
+        };
+        PointerReleased += (s, e) =>
+        {
+            if (resizing != null)
+            {
+                resizing = null;
+                e.Pointer.Capture(null);
+            }
+        };
+        PointerPressed += (s, e) =>
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+
+            if (EdgeAt(e.GetPosition(this)) is { } edge)
+            {
+                // macOS ignores BeginResizeDrag for borderless windows, so resize by hand.
+                resizing = (edge, this.PointToScreen(e.GetPosition(this)), Position, Bounds.Size);
+                e.Pointer.Capture(this);
+            }
+            else
+            {
+                BeginMoveDrag(e);
+            }
+        };
         Closing += ConfirmClose;
         Show(session);
 
@@ -151,6 +192,82 @@ internal sealed class MainWindow : Window
             Opened += (s, e) => StartHotkeys();
         }
     }
+
+    private const double EdgeWidth = 6;
+    private (WindowEdge Edge, PixelPoint Start, PixelPoint Position, Size Size)? resizing;
+
+    private void ResizeTo((WindowEdge Edge, PixelPoint Start, PixelPoint Position, Size Size) r, PointerEventArgs e)
+    {
+        var now = this.PointToScreen(e.GetPosition(this));
+        double scale = RenderScaling;
+        double dx = (now.X - r.Start.X) / scale, dy = (now.Y - r.Start.Y) / scale;
+        bool west = r.Edge is WindowEdge.West or WindowEdge.NorthWest or WindowEdge.SouthWest;
+        bool east = r.Edge is WindowEdge.East or WindowEdge.NorthEast or WindowEdge.SouthEast;
+        bool north = r.Edge is WindowEdge.North or WindowEdge.NorthWest or WindowEdge.NorthEast;
+        bool south = r.Edge is WindowEdge.South or WindowEdge.SouthWest or WindowEdge.SouthEast;
+        double width = r.Size.Width, height = r.Size.Height;
+        int x = r.Position.X, y = r.Position.Y;
+        if (east) width = Math.Max(MinWidth, r.Size.Width + dx);
+        if (south) height = Math.Max(MinHeight, r.Size.Height + dy);
+        if (west)
+        {
+            width = Math.Max(MinWidth, r.Size.Width - dx);
+            x = r.Position.X + (int)((r.Size.Width - width) * scale);
+        }
+
+        if (north)
+        {
+            height = Math.Max(MinHeight, r.Size.Height - dy);
+            y = r.Position.Y + (int)((r.Size.Height - height) * scale);
+        }
+
+        Width = width;
+        Height = height;
+        if (west || north) Position = new PixelPoint(x, y);
+    }
+
+    /// <returns>The edge or corner of the window at the point, or null for the inside.</returns>
+    private WindowEdge? EdgeAt(Point point)
+    {
+        bool left = point.X < EdgeWidth, right = point.X > Bounds.Width - EdgeWidth;
+        bool top = point.Y < EdgeWidth, bottom = point.Y > Bounds.Height - EdgeWidth;
+        return (left, right, top, bottom) switch
+        {
+            (true, _, true, _) => WindowEdge.NorthWest,
+            (_, true, true, _) => WindowEdge.NorthEast,
+            (true, _, _, true) => WindowEdge.SouthWest,
+            (_, true, _, true) => WindowEdge.SouthEast,
+            (true, _, _, _) => WindowEdge.West,
+            (_, true, _, _) => WindowEdge.East,
+            (_, _, true, _) => WindowEdge.North,
+            (_, _, _, true) => WindowEdge.South,
+            _ => null,
+        };
+    }
+
+    private static readonly Dictionary<StandardCursorType, Cursor> Cursors = [];
+
+    private static Cursor EdgeCursor(WindowEdge? edge)
+    {
+        StandardCursorType type = CursorType(edge);
+        if (!Cursors.TryGetValue(type, out Cursor cursor))
+        {
+            Cursors[type] = cursor = new Cursor(type);
+        }
+
+        return cursor;
+    }
+
+    private static StandardCursorType CursorType(WindowEdge? edge) => edge switch
+    {
+        WindowEdge.West or WindowEdge.East => StandardCursorType.SizeWestEast,
+        WindowEdge.North or WindowEdge.South => StandardCursorType.SizeNorthSouth,
+        WindowEdge.NorthWest => StandardCursorType.TopLeftCorner,
+        WindowEdge.NorthEast => StandardCursorType.TopRightCorner,
+        WindowEdge.SouthWest => StandardCursorType.BottomLeftCorner,
+        WindowEdge.SouthEast => StandardCursorType.BottomRightCorner,
+        _ => StandardCursorType.Arrow,
+    };
 
     private static WindowIcon AppIcon()
     {
