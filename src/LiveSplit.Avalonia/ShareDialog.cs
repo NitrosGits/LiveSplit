@@ -22,10 +22,23 @@ internal sealed class ShareDialog : Window
     private const string Screenshot = "Screenshot";
     private const string Excel = "Excel";
     private const string Twitter = "X (Twitter)";
+    private const string ImgurName = "Imgur";
+    private const string BlueskyName = "Bluesky";
+    private const string TwitchName = "Twitch";
+
+    // Held for as long as the program runs, and never written to disk.
+    private static string twitchToken;
+    private static (string Login, string Id)? twitchChannel;
+    private static readonly string HandleFile = System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "LiveSplit", "bluesky-handle.txt");
+
+    private readonly TextBox handle = new() { Watermark = "name.bsky.social" };
+    private readonly TextBox password = new() { PasswordChar = '•', Watermark = "App password" };
+    private readonly TextBox twitchAddress = new() { Watermark = "http://livesplit.org/twitch/#access_token=..." };
 
     private readonly RunSession session;
     private readonly Func<Bitmap> takeScreenshot;
-    private readonly ComboBox platform = new() { ItemsSource = new[] { Screenshot, Excel, Twitter }, SelectedIndex = 0, Width = 200 };
+    private readonly ComboBox platform = new() { ItemsSource = new[] { Screenshot, Excel, Twitter, ImgurName, BlueskyName, TwitchName }, SelectedIndex = 0, Width = 200 };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox notes = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 80 };
     private readonly TextBlock preview = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
@@ -40,6 +53,11 @@ internal sealed class ShareDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+        if (System.IO.File.Exists(HandleFile))
+        {
+            handle.Text = System.IO.File.ReadAllText(HandleFile).Trim();
+        }
 
         notes.Text = ShareText.Default(session);
         notes.TextChanged += (s, e) => preview.Text = ShareText.Format(session, notes.Text ?? "");
@@ -76,6 +94,9 @@ internal sealed class ShareDialog : Window
             {
                 platform,
                 description,
+                handle,
+                password,
+                twitchAddress,
                 notes,
                 preview,
                 result,
@@ -92,9 +113,14 @@ internal sealed class ShareDialog : Window
             Excel => T("Exports your splits, including the history of your runs, as an Excel sheet."),
             Twitter => T("Opens a post with this text in your web browser, for you to send. To attach a picture, save a screenshot first. ")
                 + T("You can use $game, $category, $title, $pb, $splitname, $splittime and $delta."),
+            ImgurName => T("Uploads a picture of the LiveSplit window to Imgur, where anyone with the link can see it, and opens it in your web browser. The text is its description."),
+            BlueskyName => T("Posts the text with a picture of the LiveSplit window to Bluesky. Sign in with your handle and an app password made at bsky.app/settings/app-passwords. The password is used once and not kept."),
+            TwitchName => T("Sets the title of your Twitch stream to the text, and its game to the game of the splits if Twitch has one by that name. Share once to sign in with Twitch in your web browser, then paste the address it ends at and share again. The sign-in is kept until you close LiveSplit."),
             _ => T("Saves a picture of the LiveSplit window."),
         };
-        notes.IsVisible = preview.IsVisible = platform.SelectedItem is Twitter;
+        notes.IsVisible = preview.IsVisible = platform.SelectedItem is Twitter or ImgurName or BlueskyName or TwitchName;
+        handle.IsVisible = password.IsVisible = platform.SelectedItem is BlueskyName;
+        twitchAddress.IsVisible = platform.SelectedItem is TwitchName && twitchToken == null;
         result.Text = "";
     }
 
@@ -108,12 +134,93 @@ internal sealed class ShareDialog : Window
             case Twitter:
                 var address = new Uri("https://twitter.com/intent/tweet?text=" + Uri.EscapeDataString(preview.Text ?? ""));
                 return await Launcher.LaunchUriAsync(address) ? T("Opened in your web browser.") : T("No web browser could be opened.");
+            case ImgurName:
+                return await ShareToImgur();
+            case BlueskyName:
+                return await ShareToBluesky();
+            case TwitchName:
+                return await ShareToTwitch();
             default:
                 using (Bitmap picture = takeScreenshot())
                 {
                     return await SaveAs(T("Save screenshot"), "png", T("PNG image"), stream => picture.Save(stream));
                 }
         }
+    }
+
+    private byte[] Picture()
+    {
+        using Bitmap picture = takeScreenshot();
+        using var stream = new MemoryStream();
+        picture.Save(stream);
+        return stream.ToArray();
+    }
+
+    private async Task<string> ShareToImgur()
+    {
+        string address = await new ImgurShare().Upload(Picture(), ImgurShare.TitleOf(session), preview.Text ?? "");
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(address);
+        }
+
+        await Launcher.LaunchUriAsync(new Uri(address));
+        return F("Uploaded to {0}, which is also on your clipboard.", address);
+    }
+
+    private async Task<string> ShareToBluesky()
+    {
+        string name = (handle.Text ?? "").Trim().TrimStart('@');
+        if (name.Length == 0 || string.IsNullOrEmpty(password.Text))
+        {
+            return T("Enter your handle and an app password.");
+        }
+
+        string address = await new BlueskyShare().Post(name, password.Text, preview.Text ?? "", Picture());
+        password.Text = "";
+        System.IO.File.WriteAllText(HandleFile, name);
+        return F("Posted: {0}", address);
+    }
+
+    private async Task<string> ShareToTwitch()
+    {
+        var twitch = new TwitchShare();
+        if (twitchToken == null)
+        {
+            string token = TwitchShare.TokenFrom(twitchAddress.Text);
+            if (token == null)
+            {
+                await Launcher.LaunchUriAsync(TwitchShare.AuthorizeAddress);
+                return T("Sign in with Twitch in your web browser. It ends at a page that does not exist: copy its whole address into the box above and share again.");
+            }
+
+            if (await twitch.Check(token) is not { } channel)
+            {
+                return T("Twitch did not accept that. Sign in again.");
+            }
+
+            twitchToken = token;
+            twitchChannel = channel;
+            twitchAddress.IsVisible = false;
+        }
+
+        (string Name, string Id)? game = string.IsNullOrEmpty(session.Run.GameName) ? null : await twitch.FindGame(twitchToken, session.Run.GameName);
+        try
+        {
+            await twitch.SetStream(twitchToken, twitchChannel.Value.Id, preview.Text ?? "", game?.Id);
+        }
+        catch (System.Net.Http.HttpRequestException)
+        {
+            // The sign-in may have run out.
+            twitchToken = null;
+            twitchChannel = null;
+            twitchAddress.IsVisible = true;
+            throw;
+        }
+
+        return game == null
+            ? F("Changed the title of the stream of {0}. Twitch has no game called \"{1}\", so the game is as it was.", twitchChannel.Value.Login, session.Run.GameName)
+            : F("Changed the title and game of the stream of {0}.", twitchChannel.Value.Login);
     }
 
     private async Task<string> SaveAs(string title, string extension, string kind, Action<Stream> write)
