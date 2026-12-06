@@ -9,4 +9,8 @@
     <ProjectReference Include="$(SrcPath)/LiveSplit.Core.Portable/LiveSplit.Core.Portable.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="usb2snes-sample.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

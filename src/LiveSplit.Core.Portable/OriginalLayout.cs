@@ -25,6 +25,7 @@ public sealed class OriginalLayout : IDisposable
     [
         "BlankSpace", "CurrentComparison", "Delta", "DetailedTimer", "Graph", "PossibleTimeSave", "PreviousSegment",
         "RunPrediction", "Splits", "Subsplits", "SumOfBest", "Text", "Timer", "Title", "TotalPlaytime", "WorldRecord",
+        "USB2SNESSplitter",
     ];
 
     // What the parser of livesplit-core turns into a component of its own, in the order of the file.
@@ -61,6 +62,11 @@ public sealed class OriginalLayout : IDisposable
     public string FilePath { get; private set; }
 
     private XDocument document;
+
+    private string usb2SnesXml;
+
+    /// <summary>What the USB2SNES component of the layout was set up with, if it has one.</summary>
+    public Usb2SnesSettings Usb2Snes => usb2SnesXml == null ? null : Usb2SnesSettings.From(XElement.Parse(usb2SnesXml));
 
     /// <summary>Components of the layout that cannot be shown.</summary>
     public IReadOnlyList<string> Missing { get; private set; }
@@ -125,6 +131,9 @@ public sealed class OriginalLayout : IDisposable
                 Size(root, horizontal ? "HorizontalWidth" : "VerticalWidth", horizontal ? 800 : 360),
                 Size(root, horizontal ? "HorizontalHeight" : "VerticalHeight", horizontal ? 100 : 600), missing)
             { document = document, FilePath = Path.GetFullPath(path) };
+            result.usb2SnesXml = root.Descendants("Component")
+                .FirstOrDefault(x => ((string)x.Element("Path") ?? "").Trim().Equals("LiveSplit.USB2SNESSplitter.dll", StringComparison.OrdinalIgnoreCase))
+                ?.Element("Settings")?.ToString(SaveOptions.DisableFormatting);
             result.PlaceRecords(root, horizontal);
             return result;
         }
@@ -195,9 +204,19 @@ public sealed class OriginalLayout : IDisposable
             // The size is only a convenience.
         }
 
+        string usb2Snes = null;
+        try
+        {
+            usb2Snes = (string)JsonNode.Parse(text)["Usb2SnesSettings"];
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidCastException)
+        {
+        }
+
         return new OriginalLayout(parsed, Math.Clamp(width, 1, 4000), Math.Clamp(height, 1, 4000), [])
         {
             FilePath = Path.GetFullPath(path),
+            usb2SnesXml = usb2Snes,
         };
     }
 
@@ -353,6 +372,11 @@ public sealed class OriginalLayout : IDisposable
         JsonNode root = JsonNode.Parse(SettingsJson());
         root["WindowWidth"] = width;
         root["WindowHeight"] = height;
+        if (usb2SnesXml != null)
+        {
+            root["Usb2SnesSettings"] = usb2SnesXml;
+        }
+
         Replace(path, stream => stream.Write(Encoding.UTF8.GetBytes(root.ToJsonString())));
         Width = width;
         Height = height;

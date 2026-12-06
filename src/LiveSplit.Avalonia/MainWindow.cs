@@ -50,6 +50,9 @@ internal sealed class MainWindow : Window
 
     private readonly AutoSplitting autoSplitting = new();
     private readonly WorldRecords worldRecords = new();
+    private readonly Usb2SnesSplitter usb2Snes;
+    private OriginalLayout usb2SnesLayout;
+    private string usb2SnesStatus = "";
 
     private readonly string autoSplitterSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
@@ -84,6 +87,7 @@ internal sealed class MainWindow : Window
     public MainWindow(string path)
     {
         Texts.Load();
+        usb2Snes = new Usb2SnesSplitter(findFile: FindDefinitions);
         bindings = HotkeyBindings.Load(bindingsFile);
         Title = "LiveSplit";
         Icon = AppIcon();
@@ -181,6 +185,7 @@ internal sealed class MainWindow : Window
 
         Closed += (s, e) => StopHotkeys();
         Closed += (s, e) => autoSplitting.Dispose();
+        Closed += (s, e) => usb2Snes.Dispose();
         if (File.Exists(autoSplitterSetting) && File.ReadAllText(autoSplitterSetting).Trim() is { Length: > 0 } saved && File.Exists(saved))
         {
             autoSplitting.Load(saved);
@@ -806,6 +811,25 @@ internal sealed class MainWindow : Window
         }, TimeSpan.FromSeconds(3));
     }
 
+    /// <summary>A definition file named in a layout from Windows, which is where that was, so it is looked for next to the layout.</summary>
+    private string FindDefinitions(string path)
+    {
+        if (File.Exists(path))
+        {
+            return path;
+        }
+
+        string name = path.Replace('\\', '/');
+        name = name[(name.LastIndexOf('/') + 1)..];
+        string[] folders =
+        [
+            layoutImage.Layout?.FilePath is { } layout ? Path.GetDirectoryName(layout) : null,
+            Path.GetDirectoryName(session.Run.FilePath),
+            Path.Combine(Path.GetDirectoryName(hotkeysSetting), "usb2snes"),
+        ];
+        return folders.Where(x => !string.IsNullOrEmpty(x)).Select(x => Path.Combine(x, name)).FirstOrDefault(File.Exists);
+    }
+
     // The commands of the server save and open without asking, so they never discard anything.
     private bool SaveLayoutFor(string path)
     {
@@ -1313,6 +1337,7 @@ internal sealed class MainWindow : Window
         session = next;
         server?.Follow(next);
         autoSplitting.Follow(next);
+        usb2Snes.Follow(next);
         FollowWithLayout(next);
         IRun run = session.Run;
         game.Text = run.GameName;
@@ -1365,6 +1390,19 @@ internal sealed class MainWindow : Window
         }
 
         autoSplitting.Poll();
+        if (layoutImage.Layout != usb2SnesLayout)
+        {
+            usb2SnesLayout = layoutImage.Layout;
+            usb2Snes.Use(usb2SnesLayout?.Usb2Snes);
+        }
+
+        _ = usb2Snes.Poll();
+        if (usb2Snes.IsActive && usb2Snes.Status != usb2SnesStatus)
+        {
+            usb2SnesStatus = usb2Snes.Status;
+            status.Text = usb2SnesStatus.Length == 0 ? "" : "USB2SNES: " + T(usb2SnesStatus);
+        }
+
         LiveSplitState state = session.State;
         TimingMethod method = state.CurrentTimingMethod;
         string comparison = state.CurrentComparison;
