@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using LiveSplit.Model.RunFactories;
 using LiveSplit.Model.RunSavers;
@@ -48,21 +50,14 @@ public sealed class OriginalLayout : IDisposable
     private XDocument document;
 
     /// <summary>Components of the layout that cannot be shown.</summary>
-    public IReadOnlyList<string> Missing { get; }
+    public IReadOnlyList<string> Missing { get; private set; }
 
-    private OriginalLayout(IntPtr layout, XElement root)
+    private OriginalLayout(IntPtr layout, int width, int height, IReadOnlyList<string> missing)
     {
         this.layout = layout;
-        bool horizontal = (string)root.Element("Mode") == "Horizontal";
-        Width = Size(root, horizontal ? "HorizontalWidth" : "VerticalWidth", horizontal ? 800 : 360);
-        Height = Size(root, horizontal ? "HorizontalHeight" : "VerticalHeight", horizontal ? 100 : 600);
-        Missing = root.Descendants("Component")
-            .Select(x => ((string)x.Element("Path") ?? "").Trim())
-            .Where(x => x.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-            .Select(x => x[..^4].Replace("LiveSplit.", ""))
-            .Where(x => !Supported.Contains(x))
-            .Distinct()
-            .ToList();
+        Width = width;
+        Height = height;
+        Missing = missing;
         layoutState = LayoutState_new();
         images = ImageCache_new();
         renderer = SoftwareRenderer_new();
@@ -74,11 +69,22 @@ public sealed class OriginalLayout : IDisposable
             ? (int)Math.Min(value, 4000) : fallback;
     }
 
+    /// <summary>The extension of the layouts this application writes.</summary>
+    public const string OwnExtension = ".ls1l";
+
+    /// <summary>Whether the file is still the one saved by LiveSplit on Windows, as opposed to one converted by editing.</summary>
+    public bool IsOriginal => document != null;
+
     public static OriginalLayout Load(string path)
     {
         if (new FileInfo(path).Length > 64 * 1024 * 1024)
         {
             throw new InvalidDataException("The file is too large to be a layout.");
+        }
+
+        if (Path.GetExtension(path).Equals(OwnExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            return LoadOwn(path);
         }
 
         // Reading as text drops the byte order mark Windows writes, which the parser rejects.
@@ -93,7 +99,19 @@ public sealed class OriginalLayout : IDisposable
         try
         {
             XDocument document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
-            return new OriginalLayout(parsed, document.Root) { document = document, FilePath = Path.GetFullPath(path) };
+            XElement root = document.Root;
+            bool horizontal = (string)root.Element("Mode") == "Horizontal";
+            List<string> missing = root.Descendants("Component")
+                .Select(x => ((string)x.Element("Path") ?? "").Trim())
+                .Where(x => x.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                .Select(x => x[..^4].Replace("LiveSplit.", ""))
+                .Where(x => !Supported.Contains(x))
+                .Distinct()
+                .ToList();
+            return new OriginalLayout(parsed,
+                Size(root, horizontal ? "HorizontalWidth" : "VerticalWidth", horizontal ? 800 : 360),
+                Size(root, horizontal ? "HorizontalHeight" : "VerticalHeight", horizontal ? 100 : 600), missing)
+            { document = document, FilePath = Path.GetFullPath(path) };
         }
         catch
         {
@@ -109,6 +127,12 @@ public sealed class OriginalLayout : IDisposable
     /// </summary>
     public void Save(string path, int width, int height)
     {
+        if (!IsOriginal || !Path.GetExtension(path).Equals(".lsl", StringComparison.OrdinalIgnoreCase))
+        {
+            SaveOwn(Path.GetExtension(path).Equals(OwnExtension, StringComparison.OrdinalIgnoreCase) ? path : OwnPath(path), width, height);
+            return;
+        }
+
         XElement root = document.Root;
         string direction = (string)root.Element("Mode") == "Horizontal" ? "Horizontal" : "Vertical";
         root.SetElementValue(direction + "Width", width);
@@ -132,6 +156,133 @@ public sealed class OriginalLayout : IDisposable
         Width = width;
         Height = height;
         FilePath = Path.GetFullPath(path);
+    }
+
+    private static OriginalLayout LoadOwn(string path)
+    {
+        string text = File.ReadAllText(path);
+        byte[] data = Encoding.UTF8.GetBytes(text + "\0");
+        IntPtr parsed = Layout_parse_json(data);
+        if (parsed == IntPtr.Zero)
+        {
+            throw new InvalidDataException("This is not a layout saved by this application.");
+        }
+
+        int width = 360, height = 600;
+        try
+        {
+            JsonNode root = JsonNode.Parse(text);
+            width = (int?)root["WindowWidth"] ?? width;
+            height = (int?)root["WindowHeight"] ?? height;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidCastException or FormatException)
+        {
+            // The size is only a convenience.
+        }
+
+        return new OriginalLayout(parsed, Math.Clamp(width, 1, 4000), Math.Clamp(height, 1, 4000), [])
+        {
+            FilePath = Path.GetFullPath(path),
+        };
+    }
+
+    private string SettingsJson() => Marshal.PtrToStringUTF8(Layout_settings_as_json(layout));
+
+    // Replaces the file once the new one is written, keeping the old one as ".bak".
+    private static void Replace(string path, Action<Stream> write)
+    {
+        string temporary = path + ".tmp";
+        using (FileStream stream = File.Create(temporary))
+        {
+            write(stream);
+        }
+
+        if (File.Exists(path))
+        {
+            File.Replace(temporary, path, path + ".bak");
+        }
+        else
+        {
+            File.Move(temporary, path);
+        }
+    }
+
+    /// <summary>Where the edited version of a layout goes: next to the original, with this application's extension.</summary>
+    public static string OwnPath(string path) => Path.ChangeExtension(path, OwnExtension);
+
+    private void SaveOwn(string path, int width, int height)
+    {
+        JsonNode root = JsonNode.Parse(SettingsJson());
+        root["WindowWidth"] = width;
+        root["WindowHeight"] = height;
+        Replace(path, stream => stream.Write(Encoding.UTF8.GetBytes(root.ToJsonString())));
+        Width = width;
+        Height = height;
+        FilePath = Path.GetFullPath(path);
+    }
+
+    private IntPtr editor;
+    private string beforeEditing;
+
+    public bool IsEditing => editor != IntPtr.Zero;
+
+    /// <summary>Starts changing the layout. What the layout looks like changes along with it.</summary>
+    public void BeginEdit()
+    {
+        beforeEditing = SettingsJson();
+        editor = LayoutEditor_new(layout);
+        if (editor == IntPtr.Zero)
+        {
+            layout = Layout_parse_json(Encoding.UTF8.GetBytes(beforeEditing + "\0"));
+            throw new InvalidOperationException("This layout cannot be edited.");
+        }
+
+        layout = IntPtr.Zero;
+    }
+
+    /// <summary>What the editor shows: the components and the settings of the selected one and of the layout.</summary>
+    public string EditorState() => Marshal.PtrToStringUTF8(LayoutEditor_state_as_json(editor, images, 0));
+
+    public void Select(int index) => LayoutEditor_select(editor, (nuint)index);
+    public void Remove() => LayoutEditor_remove_component(editor);
+    public void Duplicate() => LayoutEditor_duplicate_component(editor);
+    public void MoveUp() => LayoutEditor_move_component_up(editor);
+    public void MoveDown() => LayoutEditor_move_component_down(editor);
+
+    /// <summary>The components that can be added.</summary>
+    public static IReadOnlyList<string> AddableComponents => Builders.Keys.ToList();
+
+    public void Add(string name) => LayoutEditor_add_component(editor, Builders[name]());
+
+    /// <summary>Takes over the value, which comes from <see cref="SettingValues"/>.</summary>
+    public void SetComponentSetting(int index, IntPtr value) => LayoutEditor_set_component_settings_value(editor, (nuint)index, value);
+    public void SetGeneralSetting(int index, IntPtr value) => LayoutEditor_set_general_settings_value(editor, (nuint)index, value, images);
+
+    /// <summary>
+    /// Ends the editing. Keeping the changes turns the layout into one of this application's
+    /// own, saved next to the original, which stays as it was.
+    /// </summary>
+    /// <returns>Where the layout was saved, or null when the changes were dropped.</returns>
+    public string EndEdit(bool keep, int width, int height)
+    {
+        layout = LayoutEditor_close(editor);
+        editor = IntPtr.Zero;
+        if (!keep)
+        {
+            Layout_drop(layout);
+            layout = Layout_parse_json(Encoding.UTF8.GetBytes(beforeEditing + "\0"));
+            return null;
+        }
+
+        string path = FilePath == null ? null : OwnPath(FilePath);
+        document = null;
+        Missing = [];
+        if (path != null)
+        {
+            SaveOwn(path, width, height);
+        }
+
+        return path;
     }
 
     public void Follow(RunSession next)
@@ -265,6 +416,11 @@ public sealed class OriginalLayout : IDisposable
 
     public void Scroll(bool down)
     {
+        if (IsEditing)
+        {
+            return;
+        }
+
         if (down)
         {
             Layout_scroll_down(layout);
@@ -282,19 +438,33 @@ public sealed class OriginalLayout : IDisposable
     public void Render(IntPtr pixels, int width, int height, bool everything)
     {
         Synchronize();
-        Layout_update_state(layout, layoutState, images, timer, 0);
+        if (IsEditing)
+        {
+            LayoutEditor_update_layout_state(editor, layoutState, images, timer, 0);
+        }
+        else
+        {
+            Layout_update_state(layout, layoutState, images, timer, 0);
+        }
+
         SoftwareRenderer_render(renderer, layoutState, images, pixels, (uint)width, (uint)height, (uint)width, everything);
         ImageCache_collect(images);
     }
 
     public void Dispose()
     {
-        if (layout == IntPtr.Zero)
+        if (layout == IntPtr.Zero && editor == IntPtr.Zero)
         {
             return;
         }
 
         Unsubscribe();
+        if (editor != IntPtr.Zero)
+        {
+            layout = LayoutEditor_close(editor);
+            editor = IntPtr.Zero;
+        }
+
         if (timer != IntPtr.Zero)
         {
             Timer_drop(timer);
@@ -304,10 +474,80 @@ public sealed class OriginalLayout : IDisposable
         ImageCache_drop(images);
         LayoutState_drop(layoutState);
         Layout_drop(layout);
-        layout = timer = renderer = images = layoutState = IntPtr.Zero;
+        layout = timer = renderer = images = layoutState = editor = IntPtr.Zero;
     }
 
+    private static readonly Dictionary<string, Func<IntPtr>> Builders = new()
+    {
+        ["Blank Space"] = () => BlankSpaceComponent_into_generic(BlankSpaceComponent_new()),
+        ["Current Comparison"] = () => CurrentComparisonComponent_into_generic(CurrentComparisonComponent_new()),
+        ["Current Pace"] = () => CurrentPaceComponent_into_generic(CurrentPaceComponent_new()),
+        ["Delta"] = () => DeltaComponent_into_generic(DeltaComponent_new()),
+        ["Detailed Timer"] = () => DetailedTimerComponent_into_generic(DetailedTimerComponent_new()),
+        ["Graph"] = () => GraphComponent_into_generic(GraphComponent_new()),
+        ["PB Chance"] = () => PbChanceComponent_into_generic(PbChanceComponent_new()),
+        ["Possible Time Save"] = () => PossibleTimeSaveComponent_into_generic(PossibleTimeSaveComponent_new()),
+        ["Previous Segment"] = () => PreviousSegmentComponent_into_generic(PreviousSegmentComponent_new()),
+        ["Segment Time"] = () => SegmentTimeComponent_into_generic(SegmentTimeComponent_new()),
+        ["Separator"] = () => SeparatorComponent_into_generic(SeparatorComponent_new()),
+        ["Splits"] = () => SplitsComponent_into_generic(SplitsComponent_new(0)),
+        ["Sum of Best Segments"] = () => SumOfBestComponent_into_generic(SumOfBestComponent_new()),
+        ["Text"] = () => TextComponent_into_generic(TextComponent_new()),
+        ["Timer"] = () => TimerComponent_into_generic(TimerComponent_new()),
+        ["Title"] = () => TitleComponent_into_generic(TitleComponent_new()),
+        ["Total Playtime"] = () => TotalPlaytimeComponent_into_generic(TotalPlaytimeComponent_new()),
+    };
+
     private const string Library = "livesplit_core";
+
+    [DllImport(Library)] private static extern IntPtr Layout_parse_json(byte[] json);
+    [DllImport(Library)] private static extern IntPtr Layout_settings_as_json(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr LayoutEditor_new(IntPtr layout);
+    [DllImport(Library)] private static extern IntPtr LayoutEditor_close(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr LayoutEditor_state_as_json(IntPtr self, IntPtr images, byte lang);
+    [DllImport(Library)] private static extern void LayoutEditor_update_layout_state(IntPtr self, IntPtr state, IntPtr images, IntPtr timer, byte lang);
+    [DllImport(Library)] private static extern void LayoutEditor_select(IntPtr self, nuint index);
+    [DllImport(Library)] private static extern void LayoutEditor_add_component(IntPtr self, IntPtr component);
+    [DllImport(Library)] private static extern void LayoutEditor_remove_component(IntPtr self);
+    [DllImport(Library)] private static extern void LayoutEditor_duplicate_component(IntPtr self);
+    [DllImport(Library)] private static extern void LayoutEditor_move_component_up(IntPtr self);
+    [DllImport(Library)] private static extern void LayoutEditor_move_component_down(IntPtr self);
+    [DllImport(Library)] private static extern void LayoutEditor_set_component_settings_value(IntPtr self, nuint index, IntPtr value);
+    [DllImport(Library)] private static extern void LayoutEditor_set_general_settings_value(IntPtr self, nuint index, IntPtr value, IntPtr images);
+    [DllImport(Library)] private static extern IntPtr BlankSpaceComponent_new();
+    [DllImport(Library)] private static extern IntPtr BlankSpaceComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr CurrentComparisonComponent_new();
+    [DllImport(Library)] private static extern IntPtr CurrentComparisonComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr CurrentPaceComponent_new();
+    [DllImport(Library)] private static extern IntPtr CurrentPaceComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr DeltaComponent_new();
+    [DllImport(Library)] private static extern IntPtr DeltaComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr DetailedTimerComponent_new();
+    [DllImport(Library)] private static extern IntPtr DetailedTimerComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr GraphComponent_new();
+    [DllImport(Library)] private static extern IntPtr GraphComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr PbChanceComponent_new();
+    [DllImport(Library)] private static extern IntPtr PbChanceComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr PossibleTimeSaveComponent_new();
+    [DllImport(Library)] private static extern IntPtr PossibleTimeSaveComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr PreviousSegmentComponent_new();
+    [DllImport(Library)] private static extern IntPtr PreviousSegmentComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr SegmentTimeComponent_new();
+    [DllImport(Library)] private static extern IntPtr SegmentTimeComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr SeparatorComponent_new();
+    [DllImport(Library)] private static extern IntPtr SeparatorComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr SplitsComponent_new(byte lang);
+    [DllImport(Library)] private static extern IntPtr SplitsComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr SumOfBestComponent_new();
+    [DllImport(Library)] private static extern IntPtr SumOfBestComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr TextComponent_new();
+    [DllImport(Library)] private static extern IntPtr TextComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr TimerComponent_new();
+    [DllImport(Library)] private static extern IntPtr TimerComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr TitleComponent_new();
+    [DllImport(Library)] private static extern IntPtr TitleComponent_into_generic(IntPtr self);
+    [DllImport(Library)] private static extern IntPtr TotalPlaytimeComponent_new();
+    [DllImport(Library)] private static extern IntPtr TotalPlaytimeComponent_into_generic(IntPtr self);
 
     [DllImport(Library)] private static extern IntPtr Layout_parse_original_livesplit(byte[] data, nuint length);
     [DllImport(Library)] private static extern void Layout_drop(IntPtr self);

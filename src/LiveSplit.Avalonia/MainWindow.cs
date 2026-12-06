@@ -315,7 +315,7 @@ internal sealed class MainWindow : Window
             Races("racetime.gg Races", RaceList.Racetime, RaceList.RacetimeSite),
             Races("SRL Races", RaceList.SpeedRunsLive),
             new Separator(),
-            Item("Edit Layout...", null, false),
+            Item("Edit Layout...", () => Run(EditLayout), layoutImage.Layout != null),
             Submenu("Open Layout",
             [
                 Item("From File...", () => Run(OpenLayout), state.CurrentPhase == TimerPhase.NotRunning),
@@ -451,7 +451,7 @@ internal sealed class MainWindow : Window
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open Layout",
-            FileTypeFilter = [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }],
+            FileTypeFilter = [new FilePickerFileType("Layouts") { Patterns = ["*.lsl", "*.ls1l"] }],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || session.State.CurrentPhase != TimerPhase.NotRunning)
         {
@@ -537,6 +537,36 @@ internal sealed class MainWindow : Window
         }
     }
 
+    private async Task EditLayout()
+    {
+        if (layoutImage.Layout is not { } layout)
+        {
+            return;
+        }
+
+        // As for the other dialogs, so that no key is kept from the text.
+        StopHotkeys();
+        try
+        {
+            layout.BeginEdit();
+            bool keep = await new LayoutEditorDialog(layout) { Icon = Icon }.ShowDialog<bool>(this);
+            string saved = layout.EndEdit(keep, (int)Math.Round(layoutImage.Bounds.Width), (int)Math.Round(layoutImage.Bounds.Height));
+            if (keep && saved != null)
+            {
+                Remember(saved);
+                status.Text = $"Saved as {Path.GetFileName(saved)}";
+                DispatcherTimer.RunOnce(() => status.Text = "", TimeSpan.FromSeconds(4));
+            }
+        }
+        finally
+        {
+            if (File.Exists(hotkeysSetting))
+            {
+                StartHotkeys();
+            }
+        }
+    }
+
     private async Task SaveLayout(bool choose)
     {
         if (layoutImage.Layout is not { } layout)
@@ -550,9 +580,12 @@ internal sealed class MainWindow : Window
             IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Save Layout",
-                SuggestedFileName = Path.GetFileName(path),
-                DefaultExtension = "lsl",
-                FileTypeChoices = [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }],
+                SuggestedFileName = Path.GetFileName(layout.IsOriginal ? path : OriginalLayout.OwnPath(path)),
+                // A layout that has been edited can no longer be written as one from Windows.
+                DefaultExtension = layout.IsOriginal ? "lsl" : "ls1l",
+                FileTypeChoices = layout.IsOriginal
+                    ? [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }]
+                    : [new FilePickerFileType("Edited layouts") { Patterns = ["*.ls1l"] }],
             });
             path = file?.TryGetLocalPath();
         }
