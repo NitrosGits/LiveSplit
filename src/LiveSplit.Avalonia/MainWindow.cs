@@ -48,6 +48,12 @@ internal sealed class MainWindow : Window
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
         "LiveSplit", "recent-splits.txt"));
 
+    private readonly AutoSplitting autoSplitting = new();
+
+    private readonly string autoSplitterSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "LiveSplit", "auto-splitter.txt");
+
     private readonly string hotkeysSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
         "LiveSplit", "global-hotkeys.txt");
@@ -173,6 +179,11 @@ internal sealed class MainWindow : Window
         Show(session);
 
         Closed += (s, e) => StopHotkeys();
+        Closed += (s, e) => autoSplitting.Dispose();
+        if (File.Exists(autoSplitterSetting) && File.ReadAllText(autoSplitterSetting).Trim() is { Length: > 0 } saved && File.Exists(saved))
+        {
+            autoSplitting.Load(saved);
+        }
         server = new CommandServer(session, command => Dispatcher.UIThread.InvokeAsync(command).GetTask(),
             () => busy, () => hotkeys != null);
         Closed += (s, e) => server.Dispose();
@@ -395,6 +406,8 @@ internal sealed class MainWindow : Window
             Item("Undo All Pauses", () => session.Timer.UndoAllPauses(), state.PauseTime != null),
             new Separator(),
             Check("Global Hotkeys", File.Exists(hotkeysSetting), ToggleHotkeys),
+            Item("Load Auto Splitter...", () => Run(LoadAutoSplitter)),
+            Item("Unload Auto Splitter", UnloadAutoSplitter, autoSplitting.IsLoaded),
             Item(server.ServerState == ServerType.TCP ? "Stop TCP Server" : "Start TCP Server",
                 () => ToggleServer(ServerType.TCP), server.ServerState != ServerType.Websocket),
             Item(server.ServerState == ServerType.Websocket ? "Stop WebSocket Server" : "Start WebSocket Server",
@@ -577,6 +590,35 @@ internal sealed class MainWindow : Window
         {
             Options.Log.Error(ex);
         }
+    }
+
+    private async Task LoadAutoSplitter()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = T("Load Auto Splitter"),
+            FileTypeFilter = [new FilePickerFileType(T("Auto splitters")) { Patterns = ["*.wasm"] }],
+        });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+
+        if (autoSplitting.Load(path) is { } problem)
+        {
+            status.Text = T(problem);
+            return;
+        }
+
+        File.WriteAllText(autoSplitterSetting, path);
+        status.Text = F("Auto splitter loaded: {0}", Path.GetFileName(path));
+    }
+
+    private void UnloadAutoSplitter()
+    {
+        autoSplitting.Unload();
+        File.Delete(autoSplitterSetting);
+        status.Text = T("Auto splitter unloaded.");
     }
 
     private async Task OpenLayout()
@@ -1204,6 +1246,7 @@ internal sealed class MainWindow : Window
     {
         session = next;
         server?.Follow(next);
+        autoSplitting.Follow(next);
         FollowWithLayout(next);
         IRun run = session.Run;
         game.Text = run.GameName;
@@ -1253,6 +1296,7 @@ internal sealed class MainWindow : Window
             layoutImage.Draw(RenderScaling);
         }
 
+        autoSplitting.Poll();
         LiveSplitState state = session.State;
         TimingMethod method = state.CurrentTimingMethod;
         string comparison = state.CurrentComparison;

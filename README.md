@@ -62,7 +62,7 @@ To use Visual Studio, you must install a version that supports the .NET SDK vers
 
 ## macOS and Linux (experimental)
 
-`src/LiveSplit.Avalonia` is an early cross-platform port. It opens and saves splits files and times runs, with local and global hotkeys. It does not yet support layouts, components or auto splitters.
+`src/LiveSplit.Avalonia` is an early cross-platform port. It opens and saves splits files and times runs, with local and global hotkeys. Layouts are shown with livesplit-core, and auto splitters run through its runtime (see below).
 
 It needs the [.NET 10.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), [Rust](https://rustup.rs/) (to build `livesplit-core`) and the git submodules.
 
@@ -113,6 +113,8 @@ Right click -> Language offers Follow System, English and 简体中文, as on Wi
 The window has no title bar, as on Windows: press and drag anywhere to move it, and drag within 6 pixels of an edge or corner to resize it. Close it from Right click -> Exit.
 
 Right click -> Open Layout shows a layout (.lsl) saved by LiveSplit on Windows, drawn by livesplit-core. It can look somewhat different, components such as Video, World Record and auto splitters are left out. The layout is opened again at the next start. Save Layout writes the file as it was, with the current window size, and keeps the previous version as .bak. Edit Layout changes the components and settings, with the layout following along. It saves the result as a .ls1l file next to the .lsl, which is left as it was; Windows LiveSplit cannot open a .ls1l, and components that are not shown are left out of it.
+
+Right click -> Control -> Load Auto Splitter runs a `.wasm` auto splitter, which starts, splits, undoes and resets the timer and can pause game time. It is loaded again at the next start and stays loaded when other splits are opened. Its own settings page is not ported, nor the older Windows-only `.asl` scripts; whether a splitter can read a game's memory depends on the operating system and the game.
 
 Saving over a splits file keeps its previous contents in a `.bak` file next to it.
 

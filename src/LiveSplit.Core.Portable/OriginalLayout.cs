@@ -337,9 +337,9 @@ public sealed class OriginalLayout : IDisposable
     // Taken anew from the run, which by now holds whatever the reset kept.
     private void WasReset(object sender, TimerPhase e) => Rebuild();
 
-    private void Rebuild()
+    /// <summary>A livesplit-core timer holding a copy of the run.</summary>
+    internal static IntPtr NewTimer(IRun run)
     {
-        IRun run = session.Run;
         var saved = new MemoryStream();
         new XMLRunSaver().Save(run, saved);
 
@@ -375,6 +375,12 @@ public sealed class OriginalLayout : IDisposable
             throw new InvalidOperationException("The layout cannot show these splits.");
         }
 
+        return created;
+    }
+
+    private void Rebuild()
+    {
+        IntPtr created = NewTimer(session.Run);
         if (timer != IntPtr.Zero)
         {
             Timer_drop(timer);
