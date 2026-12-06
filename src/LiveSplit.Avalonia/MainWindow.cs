@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.Http;
 using System.Threading.Tasks;
 using Avalonia;
@@ -16,6 +18,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LiveSplit.Hotkeys;
 using LiveSplit.Model;
+using LiveSplit.Server;
 using LiveSplit.TimeFormatters;
 
 namespace LiveSplit.Avalonia;
@@ -54,8 +57,9 @@ internal sealed class MainWindow : Window
 
     private HotkeyBindings bindings;
     private GlobalHotkeys hotkeys;
+    private CommandServer server;
     private RunSession session = RunSession.CreateEmpty();
-    private (TextBlock Delta, TextBlock Time, Border Row)[] cells;
+    private (TextBlock Name, TextBlock Delta, TextBlock Time, Border Row)[] cells;
     private readonly Dictionary<int, IBrush> brushes = [];
     private bool closeConfirmed;
     private bool busy;
@@ -82,21 +86,7 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(previousValue, Dock.Right);
         previous.Children.Add(previousValue);
         previous.Children.Add(previousLabel);
-        var buttons = new WrapPanel
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Children =
-            {
-                Command("Open", () => Run(Open)),
-                Command("Save", () => Run(() => Save())),
-                Command("Split", Split),
-                Command("Undo", () => session.Timer.UndoSplit()),
-                Command("Skip", () => session.Timer.SkipSplit()),
-                Command("Pause", () => session.Timer.Pause()),
-                Command("Reset", Reset),
-            },
-        };
-        var footer = new StackPanel { Margin = new Thickness(8), Spacing = 6, Children = { timer, previous, buttons, status } };
+        var footer = new StackPanel { Margin = new Thickness(8), Spacing = 6, Children = { timer, previous, status } };
         scroll = new ScrollViewer { Content = rows };
 
         var menu = new ContextMenu();
@@ -116,6 +106,9 @@ internal sealed class MainWindow : Window
         Show(session);
 
         Closed += (s, e) => StopHotkeys();
+        server = new CommandServer(session, command => Dispatcher.UIThread.InvokeAsync(command).GetTask(),
+            () => busy, () => hotkeys != null);
+        Closed += (s, e) => server.Dispose();
         var refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (s, e) => Refresh());
         refresh.Start();
 
@@ -257,8 +250,10 @@ internal sealed class MainWindow : Window
             Item("Undo All Pauses", () => session.Timer.UndoAllPauses(), state.PauseTime != null),
             new Separator(),
             Check("Global Hotkeys", File.Exists(hotkeysSetting), ToggleHotkeys),
-            Item("Start TCP Server", null, false),
-            Item("Start WebSocket Server", null, false),
+            Item(server.ServerState == ServerType.TCP ? "Stop TCP Server" : "Start TCP Server",
+                () => ToggleServer(ServerType.TCP), server.ServerState != ServerType.Websocket),
+            Item(server.ServerState == ServerType.Websocket ? "Stop WebSocket Server" : "Start WebSocket Server",
+                () => ToggleServer(ServerType.Websocket), server.ServerState != ServerType.TCP),
         };
 
         var compare = new List<object>();
@@ -290,9 +285,9 @@ internal sealed class MainWindow : Window
             Submenu("Control", control),
             Submenu("Compare Against", compare),
             new Separator(),
-            Item("Share...", null, false),
-            Item("racetime.gg Races", null, false),
-            Item("SRL Races", null, false),
+            Item("Share...", () => Run(Share)),
+            Races("racetime.gg Races", RaceList.Racetime, RaceList.RacetimeSite),
+            Races("SRL Races", RaceList.SpeedRunsLive),
             new Separator(),
             Item("Edit Layout...", null, false),
             Item("Open Layout", null, false),
@@ -335,6 +330,88 @@ internal sealed class MainWindow : Window
         return new MenuItem { Header = header, ItemsSource = items };
     }
 
+    /// <summary>
+    /// A list of the current races, fetched when it is looked at. A race opens in the web browser.
+    /// </summary>
+    private MenuItem Races(string header, Func<Task<List<Race>>> fetch, Uri newRace = null)
+    {
+        var menu = Submenu(header, [Item("Loading...", null, false)]);
+        // Race titles are longer than the theme's menus are wide.
+        menu.Resources["FlyoutThemeMaxWidth"] = 800.0;
+        bool loading = false;
+        menu.SubmenuOpened += async (s, e) =>
+        {
+            if (loading)
+            {
+                return;
+            }
+
+            loading = true;
+            var items = new List<object>();
+            try
+            {
+                List<Race> races = await fetch();
+                // As on Windows, the races that can still be entered come first.
+                foreach (bool started in new[] { false, true })
+                {
+                    List<Race> group = races.FindAll(x => x.StartedAt != null == started);
+                    foreach (Race race in group)
+                    {
+                        MenuItem item = Item(null, () => Browse(race.Page));
+                        item.Header = new TextBlock { Text = race.Title(DateTimeOffset.UtcNow) };
+                        items.Add(item);
+                    }
+
+                    if (group.Count > 0)
+                    {
+                        items.Add(new Separator());
+                    }
+                }
+
+                if (races.Count == 0)
+                {
+                    items.Add(Item("No races right now", null, false));
+                }
+            }
+            catch (Exception ex)
+            {
+                Options.Log.Error(ex);
+                items.Add(Item("The races could not be loaded", null, false));
+                items.Add(new Separator());
+            }
+
+            if (newRace != null)
+            {
+                if (items[^1] is not Separator)
+                {
+                    items.Add(new Separator());
+                }
+
+                items.Add(Item("New Race...", () => Browse(newRace)));
+            }
+            else if (items[^1] is Separator)
+            {
+                items.RemoveAt(items.Count - 1);
+            }
+
+            menu.ItemsSource = items;
+            loading = false;
+        };
+        return menu;
+    }
+
+    private async void Browse(Uri address)
+    {
+        try
+        {
+            await Launcher.LaunchUriAsync(address);
+        }
+        catch (Exception ex)
+        {
+            Options.Log.Error(ex);
+        }
+    }
+
     private async Task EditSplits()
     {
         if (session.State.CurrentPhase != TimerPhase.NotRunning)
@@ -366,6 +443,31 @@ internal sealed class MainWindow : Window
         }
     }
 
+    private async Task Share()
+    {
+        // As for the other dialogs, so that no key is kept from the text.
+        StopHotkeys();
+        try
+        {
+            await new ShareDialog(session, TakeScreenshot) { Icon = Icon }.ShowDialog(this);
+        }
+        finally
+        {
+            if (File.Exists(hotkeysSetting))
+            {
+                StartHotkeys();
+            }
+        }
+    }
+
+    private Bitmap TakeScreenshot()
+    {
+        double scale = RenderScaling;
+        var picture = new RenderTargetBitmap(PixelSize.FromSize(ClientSize, scale), new Vector(96 * scale, 96 * scale));
+        picture.Render(this);
+        return picture;
+    }
+
     private async Task EditHotkeys()
     {
         // Stopped meanwhile, as keys taken by the hook might not reach the dialog.
@@ -384,6 +486,35 @@ internal sealed class MainWindow : Window
             {
                 StartHotkeys();
             }
+        }
+    }
+
+    private void ToggleServer(ServerType type)
+    {
+        try
+        {
+            if (server.ServerState == type)
+            {
+                server.Stop();
+                status.Text = "Server stopped";
+                return;
+            }
+
+            if (type == ServerType.TCP)
+            {
+                server.StartTcp();
+                status.Text = $"TCP server on port {server.Port}";
+            }
+            else
+            {
+                server.StartWs();
+                status.Text = $"WebSocket server on port {server.Port}, path /livesplit";
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or HttpListenerException)
+        {
+            Options.Log.Error(ex);
+            status.Text = $"Could not start the server on port {server.Port}: {ex.Message}";
         }
     }
 
@@ -715,6 +846,7 @@ internal sealed class MainWindow : Window
     private void Show(RunSession next)
     {
         session = next;
+        server?.Follow(next);
         IRun run = session.Run;
         game.Text = run.GameName;
         category.Text = run.CategoryName;
@@ -723,7 +855,7 @@ internal sealed class MainWindow : Window
         Bitmap[] icons = run.Select(x => Decode(x.Icon)).ToArray();
         bool anyIcons = icons.Any(x => x != null);
         rows.Children.Clear();
-        cells = new (TextBlock, TextBlock, Border)[run.Count];
+        cells = new (TextBlock, TextBlock, TextBlock, Border)[run.Count];
         shownIndex = int.MinValue;
 
         for (int i = 0; i < run.Count; i++)
@@ -748,7 +880,7 @@ internal sealed class MainWindow : Window
 
             var row = new Border { Child = line, Padding = new Thickness(8, 3) };
             rows.Children.Add(row);
-            cells[i] = (delta, time, row);
+            cells[i] = (name, delta, time, row);
         }
 
         Refresh();
@@ -769,6 +901,8 @@ internal sealed class MainWindow : Window
             TimeSpan? target = segment.Comparisons[comparison][method];
             TimeSpan? delta = done ? segment.SplitTime[method] - target : null;
 
+            // Remote commands can rename segments.
+            cells[i].Name.Text = segment.Name;
             cells[i].Time.Text = splitFormat.Format(done ? segment.SplitTime[method] : target);
             cells[i].Delta.Text = delta == null ? "" : deltaFormat.Format(delta);
             cells[i].Delta.Foreground = Brush(delta == null ? null

@@ -102,6 +102,12 @@ Right click -> Edit Splits, available while no attempt is running, changes the g
 
 Right click -> Open Splits also opens splits from a web address, and edits the list of recent files.
 
+Right click -> Control starts the TCP or WebSocket server on port 16834, with the commands listed under [The LiveSplit Server](#the-livesplit-server). Commands about layouts, saving or switching splits, screenshots, auto splitters and hotkey settings are not ported, and there is no named pipe. As on Windows there is no authentication: while a server runs, anyone who can reach this computer on that port can control the timer.
+
+Right click -> Share saves a screenshot, exports an Excel sheet, or opens a post on X in your browser. Bluesky, Twitch, Speedrun.com and Imgur are not ported.
+
+The racetime.gg and SRL race menus list current races and open them in your browser. Joining a race from LiveSplit, with the timer following it, is not ported.
+
 Saving over a splits file keeps its previous contents in a `.bak` file next to it.
 
 ## Auto Splitters

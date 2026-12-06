@@ -18,11 +18,15 @@
   <ItemGroup>
     <Compile Include="$(CoreDir)/LiveSplitCore.g.cs" />
     <Compile Include="$(CoreDir)/Model/**/*.cs"
-             Exclude="$(CoreDir)/Model/Input/**;$(CoreDir)/Model/RunSavers/ExcelRunSaver.cs;$(CoreDir)/Model/AutoSplitter*.cs;$(CoreDir)/Model/RunMetadata.cs" />
+             Exclude="$(CoreDir)/Model/Input/**;$(CoreDir)/Model/AutoSplitter*.cs;$(CoreDir)/Model/RunMetadata.cs" />
     <Compile Include="$(CoreDir)/TimeFormatters/**/*.cs" />
     <Compile Include="$(CoreDir)/UI/ColorExtensions.cs" />
     <Compile Include="$(CoreDir)/Options/Log.cs" />
     <EmbeddedResource Include="$(LibPath)/livesplit-core/src/run/saver/lss_image_header.bin" LogicalName="lss_image_header.bin" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Codaxy.Xlio" Version="1.0.0" />
   </ItemGroup>
 
   <!-- Build the native timing and hotkey libraries for this machine and copy it next to whatever references this project. -->
