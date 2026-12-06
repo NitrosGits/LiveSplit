@@ -21,6 +21,24 @@ using LiveSplit.TimeFormatters;
 
 namespace LiveSplit.Server;
 
+/// <summary>
+/// What only the application can do for the commands. Each one runs on the thread that owns the timer.
+/// A command without its entry is answered like Windows does when there is nothing to answer with.
+/// </summary>
+public sealed class ServerHost
+{
+    public Func<string> LayoutPath { get; init; }
+    /// <summary>Saves the layout to the path, or where it came from when null. Whether it worked.</summary>
+    public Func<string, bool> SaveLayout { get; init; }
+    public Func<string, bool> SaveSplits { get; init; }
+    public Func<string, bool> SwitchLayout { get; init; }
+    public Func<string, bool> SwitchSplits { get; init; }
+    /// <summary>The window as a PNG.</summary>
+    public Func<byte[]> Screenshot { get; init; }
+    public Func<string> AutoSplitterPath { get; init; }
+    public Action<bool> SetGlobalHotkeys { get; init; }
+}
+
 public enum ServerType
 {
     Off,
@@ -53,10 +71,25 @@ public sealed class CommandServer : IDisposable
     private RunSession session;
     private bool AlwaysPauseGameTime;
 
+    private static bool Attempt(Func<bool> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e);
+            return false;
+        }
+    }
+
     private LiveSplitState State => session.State;
     private TimerModel Model => session.Timer;
 
     public ServerType ServerState { get; private set; }
+
+    public ServerHost Host { get; set; } = new();
 
     /// <summary>
     /// The port listened on, or to listen on. Zero picks a free one for TCP.
@@ -761,28 +794,111 @@ public sealed class CommandServer : IDisposable
                 response = !string.IsNullOrEmpty(State.Run.FilePath) ? State.Run.FilePath : "-";
                 break;
             }
-            // Not ported. Clients that wait for an answer get the one Windows gives when there is nothing.
             case "getlayoutpath":
-            case "getsplitsscreenshot":
+            {
+                response = Host.LayoutPath?.Invoke() is { Length: > 0 } layoutPath ? layoutPath : "-";
+                break;
+            }
             case "getautosplitterpath":
             {
-                response = "-";
+                response = Host.AutoSplitterPath?.Invoke() is { Length: > 0 } splitterPath ? splitterPath : "-";
+                break;
+            }
+            case "autosplitteractivated":
+            {
+                response = (Host.AutoSplitterPath?.Invoke() is { Length: > 0 }).ToString();
                 break;
             }
             case "savelayout":
             case "savelayoutas":
             case "savesplits":
             case "savesplitsas":
+            {
+                bool layout = command.StartsWith("savelayout");
+                string path = null;
+                if (command.EndsWith("as"))
+                {
+                    path = args.Length > 1 ? args[1] : null;
+                    string[] allowed = layout ? [".lsl", ".ls1l"] : [".lss"];
+                    if (path == null || !allowed.Any(x => path.EndsWith(x, StringComparison.Ordinal)))
+                    {
+                        Log.Error($"[Server] Cannot save with a file type that is not {string.Join(" or ", allowed)}: {path}");
+                        response = false.ToString();
+                        break;
+                    }
+                }
+
+                Func<string, bool> save = layout ? Host.SaveLayout : Host.SaveSplits;
+                bool success = save != null && Attempt(() => save(path));
+                if (!success)
+                {
+                    Log.Error($"[Server] Failed to save current {(layout ? "layout" : "splits")}");
+                }
+
+                response = success.ToString();
+                break;
+            }
             case "switchlayout":
             case "switchsplits":
-            case "savesplitsscreenshot":
-            case "autosplitteractivated":
             {
-                response = false.ToString();
+                string path = args.Length > 1 ? args[1] : null;
+                Func<string, bool> open = command == "switchlayout" ? Host.SwitchLayout : Host.SwitchSplits;
+                bool success = path != null && open != null && Attempt(() => open(path));
+                if (!success)
+                {
+                    Log.Error($"[Server] Failed to change current {(command == "switchlayout" ? "layout" : "splits")} to {path}");
+                }
+
+                response = success.ToString();
+                break;
+            }
+            case "getsplitsscreenshot":
+            case "savesplitsscreenshot":
+            {
+                byte[] png = null;
+                try
+                {
+                    png = Host.Screenshot?.Invoke();
+                }
+                catch (Exception e)
+                {
+                    Log.Error(e);
+                }
+
+                if (png == null)
+                {
+                    Log.Error("[Server] Failed to gather splits screenshot");
+                    response = command == "getsplitsscreenshot" ? "-" : false.ToString();
+                    break;
+                }
+
+                if (command == "getsplitsscreenshot")
+                {
+                    response = $"data:image/png;base64,{Convert.ToBase64String(png)}";
+                }
+                else
+                {
+                    response = Attempt(() =>
+                    {
+                        File.WriteAllBytes(args[1], png);
+                        return true;
+                    }).ToString();
+                }
+
                 break;
             }
             case "enableglobalhotkeys":
             case "disableglobalhotkeys":
+            {
+                if (Host.SetGlobalHotkeys == null)
+                {
+                    Log.Warning($"[Server] Command not supported: {command}");
+                    break;
+                }
+
+                Host.SetGlobalHotkeys(command == "enableglobalhotkeys");
+                break;
+            }
             case "switchhotkeyprofile":
             {
                 Log.Warning($"[Server] Command not supported: {command}");

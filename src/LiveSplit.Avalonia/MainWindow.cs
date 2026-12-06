@@ -187,6 +187,29 @@ internal sealed class MainWindow : Window
         server = new CommandServer(session, command => Dispatcher.UIThread.InvokeAsync(command).GetTask(),
             () => busy, () => hotkeys != null);
         Closed += (s, e) => server.Dispose();
+        server.Host = new ServerHost
+        {
+            LayoutPath = () => layoutImage.Layout?.FilePath,
+            SaveLayout = SaveLayoutFor,
+            SaveSplits = SaveSplitsFor,
+            SwitchLayout = path => session.State.CurrentPhase == TimerPhase.NotRunning && ShowLayout(path),
+            SwitchSplits = SwitchSplitsFor,
+            Screenshot = () =>
+            {
+                using Bitmap picture = TakeScreenshot();
+                using var stream = new MemoryStream();
+                picture.Save(stream);
+                return stream.ToArray();
+            },
+            AutoSplitterPath = () => autoSplitting.Path,
+            SetGlobalHotkeys = on =>
+            {
+                if (on != File.Exists(hotkeysSetting))
+                {
+                    ToggleHotkeys();
+                }
+            },
+        };
         var refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (s, e) => Refresh());
         refresh.Start();
 
@@ -780,6 +803,48 @@ internal sealed class MainWindow : Window
                 status.Text = "";
             }
         }, TimeSpan.FromSeconds(3));
+    }
+
+    // The commands of the server save and open without asking, so they never discard anything.
+    private bool SaveLayoutFor(string path)
+    {
+        if (layoutImage.Layout is not { } layout)
+        {
+            return false;
+        }
+
+        if (path != null && !path.EndsWith(layout.IsOriginal ? ".lsl" : ".ls1l", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        layout.Save(path ?? layout.FilePath, (int)Math.Round(layoutImage.Bounds.Width), (int)Math.Round(layoutImage.Bounds.Height));
+        Remember(layout.FilePath);
+        return true;
+    }
+
+    private bool SaveSplitsFor(string path)
+    {
+        path ??= session.Run.FilePath;
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        session.Save(path);
+        recent.Add(path);
+        return true;
+    }
+
+    private bool SwitchSplitsFor(string path)
+    {
+        if (session.State.CurrentPhase != TimerPhase.NotRunning || session.Run.HasChanged)
+        {
+            return false;
+        }
+
+        Load(path);
+        return true;
     }
 
     private void CloseLayout()

@@ -69,6 +69,62 @@ public class CommandServerTests
     }
 
     [Fact]
+    public void WithoutAHostThereIsNothingToAnswerWith()
+    {
+        using CommandServer server = Server(RunSession.CreateEmpty());
+        server.StartTcp();
+        using var client = new Client(server.Port);
+
+        Assert.Equal("-", client.Ask("getlayoutpath"));
+        Assert.Equal("-", client.Ask("getautosplitterpath"));
+        Assert.Equal("False", client.Ask("autosplitteractivated"));
+        Assert.Equal("False", client.Ask("switchsplits /x.lss"));
+        Assert.Equal("-", client.Ask("getsplitsscreenshot"));
+    }
+
+    [Fact]
+    public void TheHostDoesTheWorkOnlyItCanDo()
+    {
+        string shot = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+        var saved = new System.Collections.Generic.List<string>();
+        bool? hotkeys = null;
+        using CommandServer server = Server(RunSession.CreateEmpty());
+        server.Host = new ServerHost
+        {
+            LayoutPath = () => "/l/mine.lsl",
+            SaveLayout = path => { saved.Add("layout " + path); return true; },
+            SaveSplits = path => { saved.Add("splits " + path); return path == null || path.Contains("good"); },
+            SwitchSplits = path => path == "/ok.lss",
+            Screenshot = () => [1, 2, 3],
+            AutoSplitterPath = () => "/a.wasm",
+            SetGlobalHotkeys = on => hotkeys = on,
+        };
+        server.StartTcp();
+        using var client = new Client(server.Port);
+
+        Assert.Equal("/l/mine.lsl", client.Ask("getlayoutpath"));
+        Assert.Equal("/a.wasm", client.Ask("getautosplitterpath"));
+        Assert.Equal("True", client.Ask("autosplitteractivated"));
+        Assert.Equal("True", client.Ask("savelayout"));
+        Assert.Equal("False", client.Ask("savelayoutas /l/x.txt"));
+        Assert.Equal("True", client.Ask("savelayoutas /l/x.lsl"));
+        Assert.Equal("True", client.Ask("savesplits"));
+        Assert.Equal("True", client.Ask("savesplitsas /s/good.lss"));
+        Assert.Equal("False", client.Ask("savesplitsas /s/good.txt"));
+        Assert.Equal("False", client.Ask("savesplitsas /s/bad.lss"));
+        Assert.Equal("True", client.Ask("switchsplits /ok.lss"));
+        Assert.Equal("False", client.Ask("switchsplits /no.lss"));
+        Assert.Equal("data:image/png;base64,AQID", client.Ask("getsplitsscreenshot"));
+        Assert.Equal("True", client.Ask($"savesplitsscreenshot {shot}"));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(shot));
+        client.Send("enableglobalhotkeys");
+        Assert.Equal("pong", client.Ask("ping"));
+        Assert.True(hotkeys);
+        Assert.Equal(["layout ", "layout /l/x.lsl", "splits ", "splits /s/good.lss", "splits /s/bad.lss"], saved);
+        File.Delete(shot);
+    }
+
+    [Fact]
     public void WhileBusyOnlyQuestionsAreAnswered()
     {
         using CommandServer server = Server(RunSession.CreateEmpty());
