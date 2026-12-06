@@ -69,6 +69,27 @@ public class CommandServerTests
     }
 
     [Fact]
+    public async Task WorksOverANamedPipe()
+    {
+        string name = "LS" + Guid.NewGuid().ToString("N")[..8];
+        using CommandServer server = Server(RunSession.CreateEmpty());
+        server.StartPipe(name);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(timeout.Token);
+        using var reader = new StreamReader(pipe);
+        using var writer = new StreamWriter(pipe) { NewLine = "\r\n", AutoFlush = true };
+
+        await writer.WriteLineAsync("starttimer");
+        await writer.WriteLineAsync("getcurrenttimerphase");
+
+        Assert.Equal("Running", await reader.ReadLineAsync(timeout.Token));
+        Assert.True(server.PipeOpen);
+        server.StopPipe();
+        Assert.False(server.PipeOpen);
+    }
+
+    [Fact]
     public void WithoutAHostThereIsNothingToAnswerWith()
     {
         using CommandServer server = Server(RunSession.CreateEmpty());
@@ -88,6 +109,7 @@ public class CommandServerTests
         string shot = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
         var saved = new System.Collections.Generic.List<string>();
         bool? hotkeys = null;
+        string profile = "Default";
         using CommandServer server = Server(RunSession.CreateEmpty());
         server.Host = new ServerHost
         {
@@ -98,6 +120,8 @@ public class CommandServerTests
             Screenshot = () => [1, 2, 3],
             AutoSplitterPath = () => "/a.wasm",
             SetGlobalHotkeys = on => hotkeys = on,
+            HotkeyProfile = () => profile,
+            SwitchHotkeyProfile = name => { if (name != "My Run") return false; profile = name; return true; },
         };
         server.StartTcp();
         using var client = new Client(server.Port);
@@ -120,6 +144,11 @@ public class CommandServerTests
         client.Send("enableglobalhotkeys");
         Assert.Equal("pong", client.Ask("ping"));
         Assert.True(hotkeys);
+        Assert.Equal("Default", client.Ask("gethotkeyprofile"));
+        client.Send("switchhotkeyprofile Other");
+        Assert.Equal("Default", client.Ask("gethotkeyprofile"));
+        client.Send("switchhotkeyprofile My Run");
+        Assert.Equal("My Run", client.Ask("gethotkeyprofile"));
         Assert.Equal(["layout ", "layout /l/x.lsl", "splits ", "splits /s/good.lss", "splits /s/bad.lss"], saved);
         File.Delete(shot);
     }

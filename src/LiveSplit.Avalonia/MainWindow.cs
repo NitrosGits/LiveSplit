@@ -77,6 +77,7 @@ internal sealed class MainWindow : Window
         "LiveSplit", "layout.txt");
 
     private HotkeyBindings bindings;
+    private readonly HotkeyProfiles profiles;
     private GlobalHotkeys hotkeys;
     private CommandServer server;
     private RunSession session = RunSession.CreateEmpty();
@@ -92,7 +93,8 @@ internal sealed class MainWindow : Window
         usb2Snes = new Usb2SnesSplitter(findFile: FindDefinitions);
         layoutVideos = new LayoutVideos(FindVideo);
         layoutImage.Videos = layoutVideos;
-        bindings = HotkeyBindings.Load(bindingsFile);
+        profiles = new HotkeyProfiles(Path.GetDirectoryName(bindingsFile));
+        bindings = profiles.Load(profiles.Current);
         Title = "LiveSplit";
         Icon = AppIcon();
         Width = 360;
@@ -198,11 +200,31 @@ internal sealed class MainWindow : Window
         server = new CommandServer(session, command => Dispatcher.UIThread.InvokeAsync(command).GetTask(),
             () => busy, () => hotkeys != null);
         Closed += (s, e) => server.Dispose();
+        try
+        {
+            // Like Windows, the pipe is open from the start.
+            server.StartPipe();
+        }
+        catch (Exception ex)
+        {
+            Options.Log.Error(ex);
+        }
         server.Host = new ServerHost
         {
             LayoutPath = () => layoutImage.Layout?.FilePath,
             SaveLayout = SaveLayoutFor,
             SaveSplits = SaveSplitsFor,
+            HotkeyProfile = () => profiles.Current,
+            SwitchHotkeyProfile = name =>
+            {
+                if (!profiles.Exists(name))
+                {
+                    return false;
+                }
+
+                UseProfile(name);
+                return true;
+            },
             SwitchLayout = path => session.State.CurrentPhase == TimerPhase.NotRunning && ShowLayout(path),
             SwitchSplits = SwitchSplitsFor,
             Screenshot = () =>
@@ -440,6 +462,7 @@ internal sealed class MainWindow : Window
             Item("Undo All Pauses", () => session.Timer.UndoAllPauses(), state.PauseTime != null),
             new Separator(),
             Check("Global Hotkeys", File.Exists(hotkeysSetting), ToggleHotkeys),
+            Submenu("Hotkey Profile", ProfileItems()),
             Item("Load Auto Splitter...", () => Run(LoadAutoSplitter)),
             Item("Unload Auto Splitter", UnloadAutoSplitter, autoSplitting.IsLoaded),
             Item(server.ServerState == ServerType.TCP ? "Stop TCP Server" : "Start TCP Server",
@@ -500,6 +523,66 @@ internal sealed class MainWindow : Window
             Item("About", () => Run(About)),
             Item("Exit", Close),
         ];
+    }
+
+    private List<object> ProfileItems()
+    {
+        var items = new List<object>();
+        foreach (string name in profiles.Names)
+        {
+            // Names are the user's own, so they are not translated.
+            MenuItem item = Choice(name, name == profiles.Current, () => UseProfile(name));
+            item.Header = name;
+            items.Add(item);
+        }
+
+        items.Add(new Separator());
+        items.Add(Item("New Profile...", () => Run(NewProfile)));
+        items.Add(Item("Delete Profile", DeleteProfile, profiles.Current != HotkeyProfiles.DefaultName));
+        return items;
+    }
+
+    private void UseProfile(string name)
+    {
+        profiles.Switch(name);
+        profiles.Remember(session.Run.FilePath, name);
+        bindings = profiles.Load(name);
+        if (hotkeys != null)
+        {
+            StopHotkeys();
+            StartHotkeys();
+        }
+
+        status.Text = F("Hotkey profile: {0}", name);
+    }
+
+    private async Task NewProfile()
+    {
+        string name = await new UrlDialog("New Hotkey Profile", "Name:", "") { Icon = Icon }.ShowDialog<string>(this);
+        name = name?.Trim();
+        if (name == null)
+        {
+            return;
+        }
+
+        // It starts as a copy of the one in use, and is the one used from then on.
+        if (profiles.Create(name, profiles.Current))
+        {
+            UseProfile(name);
+        }
+        else
+        {
+            status.Text = F("Cannot use the name {0}", name);
+        }
+    }
+
+    private void DeleteProfile()
+    {
+        string name = profiles.Current;
+        if (profiles.Delete(name))
+        {
+            UseProfile(HotkeyProfiles.DefaultName);
+        }
     }
 
     private static List<object> LanguageItems()
@@ -992,7 +1075,7 @@ internal sealed class MainWindow : Window
             if (await new HotkeyDialog(bindings) { Icon = Icon }.ShowDialog<HotkeyBindings>(this) is { } changed)
             {
                 bindings = changed;
-                bindings.Save(bindingsFile);
+                profiles.Save(profiles.Current, bindings);
             }
         }
         finally
@@ -1290,6 +1373,11 @@ internal sealed class MainWindow : Window
         Show(RunSession.Load(path));
         recent.Add(path);
         status.Text = "";
+        // The profile that was used with these splits comes back with them.
+        if (profiles.For(path) is { } remembered && remembered != profiles.Current)
+        {
+            UseProfile(remembered);
+        }
         return Task.CompletedTask;
     }
 

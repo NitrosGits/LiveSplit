@@ -12,14 +12,14 @@ namespace LiveSplit.Avalonia;
 /// </summary>
 internal sealed class UrlDialog : Window
 {
-    public UrlDialog()
+    public UrlDialog(string title = "Open Splits from URL", string label = "URL:", string watermark = "https://...")
     {
-        Title = T("Open Splits from URL");
+        Title = T(title);
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var address = new TextBox { Width = 380, Watermark = "https://..." };
+        var address = new TextBox { Width = 380, Watermark = watermark };
         var open = new Button { Content = T("OK"), IsDefault = true };
         open.Click += (s, e) => Close(address.Text);
         var cancel = new Button { Content = T("Cancel"), IsCancel = true };
@@ -30,7 +30,7 @@ internal sealed class UrlDialog : Window
             Spacing = 10,
             Children =
             {
-                new TextBlock { Text = T("URL:") },
+                new TextBlock { Text = T(label) },
                 address,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6, Children = { open, cancel } },
             },

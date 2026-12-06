@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -14,6 +15,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using LiveSplit.Model;
 using LiveSplit.Options;
@@ -37,6 +39,9 @@ public sealed class ServerHost
     public Func<byte[]> Screenshot { get; init; }
     public Func<string> AutoSplitterPath { get; init; }
     public Action<bool> SetGlobalHotkeys { get; init; }
+    public Func<string> HotkeyProfile { get; init; }
+    /// <summary>Uses the profile. Whether there is one with that name.</summary>
+    public Func<string, bool> SwitchHotkeyProfile { get; init; }
 }
 
 public enum ServerType
@@ -68,6 +73,7 @@ public sealed class CommandServer : IDisposable
     private readonly ConcurrentDictionary<IDisposable, bool> clients = new();
     private TcpListener tcp;
     private HttpListener web;
+    private CancellationTokenSource pipe;
     private RunSession session;
     private bool AlwaysPauseGameTime;
 
@@ -154,6 +160,88 @@ public sealed class CommandServer : IDisposable
         _ = AcceptWeb(listener);
     }
 
+    public const string PipeName = "LiveSplit";
+
+    /// <summary>Whether the named pipe is open. It is separate from the TCP and WebSocket servers, as on Windows.</summary>
+    public bool PipeOpen => pipe != null;
+
+    /// <summary>
+    /// Listens on a named pipe. On macOS and Linux that is a Unix socket called CoreFxPipe_LiveSplit in the temp folder.
+    /// </summary>
+    public void StartPipe(string name = PipeName)
+    {
+        StopPipe();
+        // Failing to create the first instance is reported here, later ones only end the loop.
+        NamedPipeServerStream first = CreatePipe(name);
+        var source = new CancellationTokenSource();
+        pipe = source;
+        _ = AcceptPipe(name, first, source);
+    }
+
+    public void StopPipe()
+    {
+        pipe?.Cancel();
+        pipe = null;
+    }
+
+    private static NamedPipeServerStream CreatePipe(string name)
+    {
+        return new NamedPipeServerStream(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+    }
+
+    private async Task AcceptPipe(string name, NamedPipeServerStream stream, CancellationTokenSource source)
+    {
+        try
+        {
+            while (!source.IsCancellationRequested)
+            {
+                await stream.WaitForConnectionAsync(source.Token).ConfigureAwait(false);
+                _ = Serve(stream, source);
+                stream = CreatePipe(name);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!source.IsCancellationRequested)
+            {
+                Log.Error(ex);
+            }
+        }
+        finally
+        {
+            stream.Dispose();
+        }
+    }
+
+    private async Task Serve(NamedPipeServerStream stream, CancellationTokenSource source)
+    {
+        clients[stream] = true;
+        using CancellationTokenRegistration closing = source.Token.Register(stream.Dispose);
+        try
+        {
+            using var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, true) { NewLine = "\n" };
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (await Handle(line).ConfigureAwait(false) is { Length: > 0 } response)
+                {
+                    await writer.WriteLineAsync(response).ConfigureAwait(false);
+                    await writer.FlushAsync().ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // The connection was lost or closed.
+        }
+        finally
+        {
+            clients.TryRemove(stream, out _);
+            stream.Dispose();
+        }
+    }
+
     public void Stop()
     {
         ServerState = ServerType.Off;
@@ -172,6 +260,7 @@ public sealed class CommandServer : IDisposable
     public void Dispose()
     {
         Stop();
+        StopPipe();
         State.OnStart -= State_OnStart;
     }
 
@@ -901,12 +990,18 @@ public sealed class CommandServer : IDisposable
             }
             case "switchhotkeyprofile":
             {
-                Log.Warning($"[Server] Command not supported: {command}");
+                // The name is everything after the command, as profile names may have spaces.
+                string name = args.Length > 1 ? args[1] : null;
+                if (Host.SwitchHotkeyProfile == null || name == null || !Attempt(() => Host.SwitchHotkeyProfile(name)))
+                {
+                    Log.Warning($"[Server] Hotkey profile not switched: {message}");
+                }
+
                 break;
             }
             case "gethotkeyprofile":
             {
-                response = "Default";
+                response = Host.HotkeyProfile?.Invoke() ?? "Default";
                 break;
             }
             case "getattemptcount":
