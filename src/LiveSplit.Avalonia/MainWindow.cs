@@ -49,6 +49,7 @@ internal sealed class MainWindow : Window
         "LiveSplit", "recent-splits.txt"));
 
     private readonly AutoSplitting autoSplitting = new();
+    private readonly WorldRecords worldRecords = new();
 
     private readonly string autoSplitterSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
@@ -1354,6 +1355,8 @@ internal sealed class MainWindow : Window
 
     private void Refresh()
     {
+        worldRecords.Update(layoutImage.Layout, session.Run.GameName, session.Run.CategoryName, T);
+
         // Thirty frames a second are plenty for a layout, which is drawn without the graphics card.
         if (layoutImage.Layout != null && DateTime.UtcNow - drawn >= TimeSpan.FromMilliseconds(33))
         {

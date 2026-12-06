@@ -24,7 +24,14 @@ public sealed class OriginalLayout : IDisposable
     private static readonly string[] Supported =
     [
         "BlankSpace", "CurrentComparison", "Delta", "DetailedTimer", "Graph", "PossibleTimeSave", "PreviousSegment",
-        "RunPrediction", "Splits", "Subsplits", "SumOfBest", "Text", "Timer", "Title", "TotalPlaytime",
+        "RunPrediction", "Splits", "Subsplits", "SumOfBest", "Text", "Timer", "Title", "TotalPlaytime", "WorldRecord",
+    ];
+
+    // What the parser of livesplit-core turns into a component of its own, in the order of the file.
+    private static readonly string[] Parsed =
+    [
+        "BlankSpace", "CurrentComparison", "RunPrediction", "Delta", "DetailedTimer", "Graph", "PBChance",
+        "PossibleTimeSave", "PreviousSegment", "Splits", "Subsplits", "SumOfBest", "Text", "Timer", "Title", "TotalPlaytime",
     ];
 
     // The comparisons livesplit-core works out itself. Any other is handed to it ready made.
@@ -114,10 +121,12 @@ public sealed class OriginalLayout : IDisposable
                 .Where(x => !Supported.Contains(x))
                 .Distinct()
                 .ToList();
-            return new OriginalLayout(parsed,
+            var result = new OriginalLayout(parsed,
                 Size(root, horizontal ? "HorizontalWidth" : "VerticalWidth", horizontal ? 800 : 360),
                 Size(root, horizontal ? "HorizontalHeight" : "VerticalHeight", horizontal ? 100 : 600), missing)
             { document = document, FilePath = Path.GetFullPath(path) };
+            result.PlaceRecords(root, horizontal);
+            return result;
         }
         catch
         {
@@ -192,6 +201,129 @@ public sealed class OriginalLayout : IDisposable
         };
     }
 
+    private sealed class RecordRow
+    {
+        public int Index;
+        public bool Centered;
+        public int Left = -1, Right = -1, Text = -1;
+        public string Shown;
+    }
+
+    private readonly List<RecordRow> records = [];
+
+    /// <summary>Whether the layout has a World Record row, which gets its text from <see cref="ShowWorldRecord"/>.</summary>
+    public bool HasWorldRecord => records.Count > 0 && !IsEditing;
+
+    /// <summary>
+    /// livesplit-core has no World Record component, so a Text component takes its place in the layout.
+    /// </summary>
+    private void PlaceRecords(XElement root, bool horizontal)
+    {
+        int known = 0;
+        foreach (XElement component in root.Descendants("Component"))
+        {
+            string name = ((string)component.Element("Path") ?? "").Trim();
+            name = name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name[..^4].Replace("LiveSplit.", "") : name;
+            if (Parsed.Contains(name))
+            {
+                known++;
+            }
+            else if (name == "WorldRecord")
+            {
+                XElement settings = component.Element("Settings");
+                bool centered = !horizontal && !string.Equals((string)settings?.Element("Display2Rows"), "True", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals((string)settings?.Element("CenteredText"), "False", StringComparison.OrdinalIgnoreCase);
+                Place(known + records.Count, centered);
+            }
+        }
+    }
+
+    private void Place(int position, bool centered)
+    {
+        editor = LayoutEditor_new(layout);
+        layout = IntPtr.Zero;
+        try
+        {
+            LayoutEditor_add_component(editor, Builders["Text"]());
+            // A new component goes in after the selected one.
+            int at = (int)JsonNode.Parse(EditorState())["selected_component"];
+            for (; at < position; at++)
+            {
+                LayoutEditor_move_component_down(editor);
+            }
+
+            for (; at > position; at--)
+            {
+                LayoutEditor_move_component_up(editor);
+            }
+
+            LayoutEditor_select(editor, (nuint)position);
+            if (!centered)
+            {
+                LayoutEditor_set_component_settings_value(editor, 2, SettingValues.Bool(true));
+            }
+
+            var row = new RecordRow { Index = position, Centered = centered };
+            JsonArray fields = JsonNode.Parse(EditorState())["component_settings"]["fields"].AsArray();
+            for (int i = 0; i < fields.Count; i++)
+            {
+                switch ((string)fields[i]["text"])
+                {
+                    case "Left": row.Left = i; break;
+                    case "Right": row.Right = i; break;
+                    case "Text": row.Text = i; break;
+                }
+            }
+
+            records.Add(row);
+        }
+        finally
+        {
+            layout = LayoutEditor_close(editor);
+            editor = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>Sets the text of the World Record rows: one line, or a label and a value where the row is split.</summary>
+    public void ShowWorldRecord(string label, string value, string whole)
+    {
+        if (!HasWorldRecord)
+        {
+            return;
+        }
+
+        foreach (RecordRow row in records)
+        {
+            string shown = row.Centered ? whole : label + "\n" + value;
+            if (shown == row.Shown)
+            {
+                continue;
+            }
+
+            row.Shown = shown;
+            editor = LayoutEditor_new(layout);
+            layout = IntPtr.Zero;
+            try
+            {
+                LayoutEditor_select(editor, (nuint)row.Index);
+                if (row.Centered)
+                {
+                    LayoutEditor_set_component_settings_value(editor, (nuint)row.Text, SettingValues.String(whole));
+                }
+                else
+                {
+                    LayoutEditor_set_component_settings_value(editor, (nuint)row.Left, SettingValues.String(label));
+                    LayoutEditor_set_component_settings_value(editor, (nuint)row.Right, SettingValues.String(value));
+                }
+            }
+            finally
+            {
+                layout = LayoutEditor_close(editor);
+                editor = IntPtr.Zero;
+            }
+        }
+    }
+
     private string SettingsJson() => Marshal.PtrToStringUTF8(Layout_settings_as_json(layout));
 
     // Replaces the file once the new one is written, keeping the old one as ".bak".
@@ -235,6 +367,8 @@ public sealed class OriginalLayout : IDisposable
     /// <summary>Starts changing the layout. What the layout looks like changes along with it.</summary>
     public void BeginEdit()
     {
+        // The rows are ordinary Text components from here on, and stay as they are.
+        records.Clear();
         beforeEditing = SettingsJson();
         editor = LayoutEditor_new(layout);
         if (editor == IntPtr.Zero)
