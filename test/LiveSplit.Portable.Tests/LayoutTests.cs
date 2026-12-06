@@ -1,0 +1,75 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using LiveSplit.Model;
+using Xunit;
+
+namespace LiveSplit.Portable.Tests;
+
+public class LayoutTests
+{
+    private static string Repository()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory.FullName, "LiveSplit.Portable.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.FullName;
+    }
+
+    private static string Fixture(string name) => Path.Combine(Repository(), "lib", "livesplit-core", "tests", "layout_files", name);
+
+    private static bool Draws(OriginalLayout layout)
+    {
+        byte[] pixels = GC.AllocateArray<byte>(layout.Width * layout.Height * 4, pinned: true);
+        layout.Render(Marshal.UnsafeAddrOfPinnedArrayElement(pixels, 0), layout.Width, layout.Height, true);
+        return pixels.Distinct().Count() > 8;
+    }
+
+    [Theory]
+    [InlineData("All.lsl")]
+    [InlineData("dark.lsl")]
+    [InlineData("subsplits.lsl")]
+    [InlineData("WithBackgroundImage.lsl")]
+    public void LayoutsFromWindowsAreDrawn(string name)
+    {
+        using OriginalLayout layout = OriginalLayout.Load(Fixture(name));
+        layout.Follow(RunSession.CreateEmpty());
+
+        Assert.True(Draws(layout));
+    }
+
+    [Fact]
+    public void TheLayoutFollowsTheTimer()
+    {
+        RunSession session = RunSession.CreateEmpty();
+        RunEditor editor = session.Edit();
+        editor.Insert(1);
+        session = session.Apply(editor);
+        using OriginalLayout layout = OriginalLayout.Load(Fixture("dark.lsl"));
+        layout.Follow(session);
+
+        session.Timer.Start();
+        session.Timer.Split();
+        Assert.Equal((TimerPhase.Running, 1), layout.Following);
+        session.Timer.UndoSplit();
+        Assert.Equal((TimerPhase.Running, 0), layout.Following);
+        session.Timer.Pause();
+        Assert.Equal(TimerPhase.Paused, layout.Following.Phase);
+        Assert.True(Draws(layout));
+        session.Timer.Reset();
+        Assert.Equal(TimerPhase.NotRunning, layout.Following.Phase);
+    }
+
+    [Fact]
+    public void AFileThatIsNoLayoutIsRefused()
+    {
+        string path = Path.GetTempFileName();
+        File.WriteAllText(path, "[Desktop Entry]");
+        Assert.Throws<InvalidDataException>(() => OriginalLayout.Load(path));
+        File.Delete(path);
+    }
+}

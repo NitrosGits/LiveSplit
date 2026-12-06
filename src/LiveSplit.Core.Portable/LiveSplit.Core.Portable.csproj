@@ -41,7 +41,7 @@
   </PropertyGroup>
 
   <Target Name="BuildLiveSplitCoreNative" BeforeTargets="AssignTargetPaths">
-    <Exec Command="cargo build --release -p livesplit-core-capi --manifest-path &quot;$(LibPath)/livesplit-core/Cargo.toml&quot; --target-dir &quot;$(CargoTargetDir)&quot;" />
+    <Exec Command="cargo build --release -p livesplit-core-capi --features software-rendering --manifest-path &quot;$(LibPath)/livesplit-core/Cargo.toml&quot; --target-dir &quot;$(CargoTargetDir)&quot;" />
     <Exec Command="cargo build --release --manifest-path &quot;$(SrcPath)/LiveSplit.Hotkeys.Native/Cargo.toml&quot; --target-dir &quot;$(CargoTargetDir)&quot;" />
     <ItemGroup>
       <None Include="$(CargoTargetDir)/release/$(HotkeysLibName)" Link="$(HotkeysLibName)" CopyToOutputDirectory="PreserveNewest" />

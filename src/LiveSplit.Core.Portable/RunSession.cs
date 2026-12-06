@@ -47,7 +47,29 @@ public class RunSession
 
     public static RunSession Load(string path)
     {
-        using FileStream stream = File.OpenRead(path);
+        if (Path.GetExtension(path).Equals(".lsl", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("That is a layout. Use Open Layout > From File instead.");
+        }
+
+        // Read first: the parsers report a file that can't be read as one without segments.
+        byte[] data;
+        try
+        {
+            data = File.ReadAllBytes(path);
+        }
+        catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException))
+        {
+            throw new IOException("The file could not be read. If it is kept in OneDrive or another cloud folder, "
+                + $"make sure it has been downloaded to this computer. ({ex.Message})", ex);
+        }
+
+        if (data.Length == 0)
+        {
+            throw new InvalidDataException("The file is empty.");
+        }
+
+        using var stream = new MemoryStream(data);
         var factory = new StandardFormatsRunFactory { Stream = stream, FilePath = path };
         return new RunSession(factory.Create(new StandardComparisonGeneratorsFactory()));
     }

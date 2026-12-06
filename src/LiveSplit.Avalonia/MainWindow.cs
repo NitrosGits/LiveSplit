@@ -55,6 +55,10 @@ internal sealed class MainWindow : Window
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
         "LiveSplit", "hotkeys.txt");
 
+    private readonly LayoutImage layoutImage = new() { IsVisible = false };
+    private DockPanel body;
+    private DateTime drawn;
+
     private HotkeyBindings bindings;
     private GlobalHotkeys hotkeys;
     private CommandServer server;
@@ -86,20 +90,36 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(previousValue, Dock.Right);
         previous.Children.Add(previousValue);
         previous.Children.Add(previousLabel);
-        var footer = new StackPanel { Margin = new Thickness(8), Spacing = 6, Children = { timer, previous, status } };
+        var footer = new StackPanel { Margin = new Thickness(8), Spacing = 6, Children = { timer, previous } };
+        status.Margin = new Thickness(8, 0, 8, 6);
+        status.PropertyChanged += (s, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty)
+            {
+                status.IsVisible = !string.IsNullOrEmpty(status.Text);
+            }
+        };
+        status.IsVisible = !string.IsNullOrEmpty(status.Text);
         scroll = new ScrollViewer { Content = rows };
 
         var menu = new ContextMenu();
         menu.Opening += (s, e) => menu.ItemsSource = MenuItems();
 
         // A background, even a transparent one, lets right clicks on empty space open the menu.
-        var root = new DockPanel { Background = Brushes.Transparent, ContextMenu = menu };
+        body = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
         DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(header);
-        root.Children.Add(footer);
-        root.Children.Add(scroll);
+        body.Children.Add(header);
+        body.Children.Add(footer);
+        body.Children.Add(scroll);
+        var root = new DockPanel { Background = Brushes.Transparent, ContextMenu = menu };
+        DockPanel.SetDock(status, Dock.Bottom);
+        root.Children.Add(status);
+        // The built in look, or in its place a layout from Windows.
+        root.Children.Add(new Panel { Children = { body, layoutImage } });
         Content = root;
+        layoutImage.PointerWheelChanged += (s, e) => layoutImage.Layout?.Scroll(e.Delta.Y < 0);
+        Closed += (s, e) => layoutImage.Use(null);
 
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Closing += ConfirmClose;
@@ -290,7 +310,11 @@ internal sealed class MainWindow : Window
             Races("SRL Races", RaceList.SpeedRunsLive),
             new Separator(),
             Item("Edit Layout...", null, false),
-            Item("Open Layout", null, false),
+            Submenu("Open Layout",
+            [
+                Item("From File...", () => Run(OpenLayout), state.CurrentPhase == TimerPhase.NotRunning),
+                Choice("Default", layoutImage.Layout == null, CloseLayout),
+            ]),
             Item("Save Layout", null, false),
             Item("Save Layout As...", null, false),
             new Separator(),
@@ -409,6 +433,80 @@ internal sealed class MainWindow : Window
         catch (Exception ex)
         {
             Options.Log.Error(ex);
+        }
+    }
+
+    private async Task OpenLayout()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open Layout",
+            FileTypeFilter = [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }],
+        });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || session.State.CurrentPhase != TimerPhase.NotRunning)
+        {
+            return;
+        }
+
+        OriginalLayout layout = null;
+        try
+        {
+            layout = OriginalLayout.Load(path);
+            layout.Follow(session);
+        }
+        catch (Exception ex)
+        {
+            layout?.Dispose();
+            Options.Log.Error(ex);
+            status.Text = $"The layout could not be opened. {ex.Message}";
+            return;
+        }
+
+        layoutImage.Use(layout);
+        body.IsVisible = false;
+        MinWidth = MinHeight = 50;
+        Width = layout.Width;
+        Height = layout.Height;
+        status.Text = layout.Missing.Count == 0 ? "" : $"Not shown, as they are not ported: {string.Join(", ", layout.Missing)}";
+        if (layout.Missing.Count > 0)
+        {
+            string notice = status.Text;
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (status.Text == notice)
+                {
+                    status.Text = "";
+                }
+            }, TimeSpan.FromSeconds(8));
+        }
+    }
+
+    private void CloseLayout()
+    {
+        if (layoutImage.Layout == null)
+        {
+            return;
+        }
+
+        layoutImage.Use(null);
+        body.IsVisible = true;
+        MinWidth = 260;
+        MinHeight = 240;
+        Width = 360;
+        Height = 600;
+    }
+
+    private void FollowWithLayout(RunSession next)
+    {
+        try
+        {
+            layoutImage.Layout?.Follow(next);
+        }
+        catch (Exception ex)
+        {
+            Options.Log.Error(ex);
+            CloseLayout();
+            status.Text = ex.Message;
         }
     }
 
@@ -847,6 +945,7 @@ internal sealed class MainWindow : Window
     {
         session = next;
         server?.Follow(next);
+        FollowWithLayout(next);
         IRun run = session.Run;
         game.Text = run.GameName;
         category.Text = run.CategoryName;
@@ -888,6 +987,13 @@ internal sealed class MainWindow : Window
 
     private void Refresh()
     {
+        // Thirty frames a second are plenty for a layout, which is drawn without the graphics card.
+        if (layoutImage.Layout != null && DateTime.UtcNow - drawn >= TimeSpan.FromMilliseconds(33))
+        {
+            drawn = DateTime.UtcNow;
+            layoutImage.Draw(RenderScaling);
+        }
+
         LiveSplitState state = session.State;
         TimingMethod method = state.CurrentTimingMethod;
         string comparison = state.CurrentComparison;

@@ -21,6 +21,20 @@ public class ShareTests
     }
 
     [Fact]
+    public void AnEmptySplitsFileIsExplained()
+    {
+        string path = Path.GetTempFileName();
+        Assert.Equal("The file is empty.", Assert.Throws<InvalidDataException>(() => RunSession.Load(path)).Message);
+        File.Delete(path);
+    }
+
+    [Fact]
+    public void ALayoutOpenedAsSplitsIsExplained()
+    {
+        Assert.Contains("Open Layout", Assert.Throws<InvalidDataException>(() => RunSession.Load("any.lsl")).Message);
+    }
+
+    [Fact]
     public void PlaceholdersAreFilledIn()
     {
         Assert.Equal("I got a 1:05 in Game - Any%.", ShareText.Format(Session(), ShareText.FinishedDefault));
