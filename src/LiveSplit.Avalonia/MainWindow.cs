@@ -50,6 +50,8 @@ internal sealed class MainWindow : Window
 
     private readonly AutoSplitting autoSplitting = new();
     private readonly WorldRecords worldRecords = new();
+    private readonly LayoutVideos layoutVideos;
+    private string videoStatus = "";
     private readonly Usb2SnesSplitter usb2Snes;
     private OriginalLayout usb2SnesLayout;
     private string usb2SnesStatus = "";
@@ -88,6 +90,8 @@ internal sealed class MainWindow : Window
     {
         Texts.Load();
         usb2Snes = new Usb2SnesSplitter(findFile: FindDefinitions);
+        layoutVideos = new LayoutVideos(FindVideo);
+        layoutImage.Videos = layoutVideos;
         bindings = HotkeyBindings.Load(bindingsFile);
         Title = "LiveSplit";
         Icon = AppIcon();
@@ -186,6 +190,7 @@ internal sealed class MainWindow : Window
         Closed += (s, e) => StopHotkeys();
         Closed += (s, e) => autoSplitting.Dispose();
         Closed += (s, e) => usb2Snes.Dispose();
+        Closed += (s, e) => layoutVideos.Dispose();
         if (File.Exists(autoSplitterSetting) && File.ReadAllText(autoSplitterSetting).Trim() is { Length: > 0 } saved && File.Exists(saved))
         {
             autoSplitting.Load(saved);
@@ -811,6 +816,27 @@ internal sealed class MainWindow : Window
         }, TimeSpan.FromSeconds(3));
     }
 
+    /// <summary>A video named in a layout from Windows, looked for next to the layout and the splits too.</summary>
+    private string FindVideo(string path)
+    {
+        if (File.Exists(path))
+        {
+            return path;
+        }
+
+        string name = path.Replace('\\', '/');
+        name = name[(name.LastIndexOf('/') + 1)..];
+        string layoutFolder = layoutImage.Layout?.FilePath is { } layout ? Path.GetDirectoryName(layout) : null;
+        string[] folders =
+        [
+            layoutFolder,
+            layoutFolder == null ? null : Path.Combine(layoutFolder, "videos"),
+            Path.GetDirectoryName(session.Run.FilePath),
+            Path.Combine(Path.GetDirectoryName(hotkeysSetting), "videos"),
+        ];
+        return folders.Where(x => !string.IsNullOrEmpty(x)).Select(x => Path.Combine(x, name)).FirstOrDefault(File.Exists);
+    }
+
     /// <summary>A definition file named in a layout from Windows, which is where that was, so it is looked for next to the layout.</summary>
     private string FindDefinitions(string path)
     {
@@ -1394,6 +1420,13 @@ internal sealed class MainWindow : Window
         {
             usb2SnesLayout = layoutImage.Layout;
             usb2Snes.Use(usb2SnesLayout?.Usb2Snes);
+        }
+
+        layoutVideos.Update(layoutImage.Layout, session);
+        if (layoutVideos.Status != videoStatus)
+        {
+            videoStatus = layoutVideos.Status;
+            status.Text = videoStatus.Length == 0 ? "" : T(videoStatus);
         }
 
         _ = usb2Snes.Poll();

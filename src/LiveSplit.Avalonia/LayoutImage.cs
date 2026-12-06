@@ -17,12 +17,24 @@ internal sealed class LayoutImage : Control
 
     public OriginalLayout Layout { get; private set; }
 
+    /// <summary>What plays in the places for videos, which the owner keeps up to date.</summary>
+    public LayoutVideos Videos { get; set; }
+
+    private readonly System.Collections.Generic.Dictionary<int, WriteableBitmap> pictures = [];
+    private double scaling = 1;
+
     public void Use(OriginalLayout next)
     {
         Layout?.Dispose();
         Layout = next;
         bitmap?.Dispose();
         bitmap = null;
+        foreach (WriteableBitmap picture in pictures.Values)
+        {
+            picture.Dispose();
+        }
+
+        pictures.Clear();
         IsVisible = next != null;
     }
 
@@ -34,7 +46,14 @@ internal sealed class LayoutImage : Control
             return;
         }
 
+        this.scaling = scaling;
         bool fresh = bitmap == null || bitmap.PixelSize != size;
+        if (Layout.Videos.Count > 0 && (fresh || Layout.SlotsStale))
+        {
+            Layout.VideoSlots(size.Width, size.Height);
+            fresh = true;
+        }
+
         if (fresh)
         {
             bitmap?.Dispose();
@@ -51,7 +70,42 @@ internal sealed class LayoutImage : Control
             }
         }
 
+        UpdateVideos();
         InvalidateVisual();
+    }
+
+    private void UpdateVideos()
+    {
+        if (Videos == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < Layout.Videos.Count; i++)
+        {
+            if (Videos.TakeFrame(i) is not { } frame)
+            {
+                continue;
+            }
+
+            (int width, int height) = Videos.FrameSize(i);
+            if (frame.Length != width * height * 4)
+            {
+                continue;
+            }
+
+            if (!pictures.TryGetValue(i, out WriteableBitmap picture) || picture.PixelSize != new PixelSize(width, height))
+            {
+                picture?.Dispose();
+                pictures[i] = picture = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+            }
+
+            using ILockedFramebuffer buffer = picture.Lock();
+            for (int y = 0; y < height; y++)
+            {
+                Marshal.Copy(frame, y * width * 4, buffer.Address + (y * buffer.RowBytes), width * 4);
+            }
+        }
     }
 
     public override void Render(DrawingContext context)
@@ -61,6 +115,18 @@ internal sealed class LayoutImage : Control
         if (bitmap != null)
         {
             context.DrawImage(bitmap, new Rect(Bounds.Size));
+        }
+
+        if (Layout != null && Videos != null)
+        {
+            for (int i = 0; i < Layout.Videos.Count; i++)
+            {
+                (int x, int y, int width, int height) = Layout.Videos[i].Slot;
+                if (Videos.IsShown(i) && pictures.TryGetValue(i, out WriteableBitmap picture))
+                {
+                    context.DrawImage(picture, new Rect(x / scaling, y / scaling, width / scaling, height / scaling));
+                }
+            }
         }
     }
 }

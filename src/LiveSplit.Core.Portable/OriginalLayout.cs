@@ -25,7 +25,7 @@ public sealed class OriginalLayout : IDisposable
     [
         "BlankSpace", "CurrentComparison", "Delta", "DetailedTimer", "Graph", "PossibleTimeSave", "PreviousSegment",
         "RunPrediction", "Splits", "Subsplits", "SumOfBest", "Text", "Timer", "Title", "TotalPlaytime", "WorldRecord",
-        "USB2SNESSplitter",
+        "USB2SNESSplitter", "Video",
     ];
 
     // What the parser of livesplit-core turns into a component of its own, in the order of the file.
@@ -252,8 +252,151 @@ public sealed class OriginalLayout : IDisposable
                 XElement settings = component.Element("Settings");
                 bool centered = !horizontal && !string.Equals((string)settings?.Element("Display2Rows"), "True", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals((string)settings?.Element("CenteredText"), "False", StringComparison.OrdinalIgnoreCase);
-                Place(known + records.Count, centered);
+                Place(known + records.Count + videos.Count, centered);
             }
+            else if (name == "Video")
+            {
+                XElement settings = component.Element("Settings");
+                float.TryParse((string)settings?.Element(horizontal ? "Width" : "Height"), NumberStyles.Float, CultureInfo.InvariantCulture, out float size);
+                var video = new VideoRow
+                {
+                    Path = ((string)settings?.Element("VideoPath") ?? "").Trim(),
+                    Offset = ParseOffset((string)settings?.Element("Offset")),
+                    Index = known + records.Count + videos.Count,
+                };
+                PlaceVideo(video, size > 0 ? size : 200);
+            }
+        }
+    }
+
+    /// <summary>A time as typed into the Video component: seconds, or minutes and seconds, or hours, with a minus for before the start.</summary>
+    public static TimeSpan ParseOffset(string text)
+    {
+        text = (text ?? "").Trim().Replace(',', '.');
+        bool negative = text.StartsWith('-');
+        double seconds = 0;
+        foreach (string part in text.TrimStart('-').Split(':'))
+        {
+            seconds = seconds * 60 + (double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : 0);
+        }
+
+        return TimeSpan.FromSeconds(negative ? -seconds : seconds);
+    }
+
+    /// <summary>A video that the layout holds a place for, filled in by the application.</summary>
+    public sealed class VideoRow
+    {
+        public string Path { get; init; }
+        public TimeSpan Offset { get; init; }
+        internal int Index { get; init; }
+
+        /// <summary>Where it is in the picture, in pixels. Empty until <see cref="OriginalLayout.VideoSlots"/> has found it.</summary>
+        public (int X, int Y, int Width, int Height) Slot { get; internal set; }
+    }
+
+    private readonly List<VideoRow> videos = [];
+
+    /// <summary>The videos of the layout, which livesplit-core knows nothing about.</summary>
+    public IReadOnlyList<VideoRow> Videos => IsEditing ? [] : videos;
+
+    /// <summary>Set when the slots may have moved, which is when <see cref="VideoSlots"/> has to be called again.</summary>
+    public bool SlotsStale { get; private set; } = true;
+
+    private void PlaceVideo(VideoRow video, float size)
+    {
+        editor = LayoutEditor_new(layout);
+        layout = IntPtr.Zero;
+        try
+        {
+            LayoutEditor_add_component(editor, Builders["Blank Space"]());
+            int at = (int)JsonNode.Parse(EditorState())["selected_component"];
+            for (; at < video.Index; at++)
+            {
+                LayoutEditor_move_component_down(editor);
+            }
+
+            for (; at > video.Index; at--)
+            {
+                LayoutEditor_move_component_up(editor);
+            }
+
+            LayoutEditor_select(editor, (nuint)video.Index);
+            LayoutEditor_set_component_settings_value(editor, 1, SettingValues.UInt((uint)Math.Round(size)));
+            videos.Add(video);
+        }
+        finally
+        {
+            layout = LayoutEditor_close(editor);
+            editor = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>
+    /// Finds where the videos are in a picture of this size, by drawing the places for them in colors
+    /// of their own once. Whatever is drawn next has to be drawn in full.
+    /// </summary>
+    public void VideoSlots(int width, int height)
+    {
+        SlotsStale = false;
+        if (videos.Count == 0 || IsEditing || session == null)
+        {
+            return;
+        }
+
+        SetVideoColors(true);
+        IntPtr pixels = Marshal.AllocHGlobal(width * height * 4);
+        try
+        {
+            Render(pixels, width, height, true);
+            var bytes = new byte[width * height * 4];
+            Marshal.Copy(pixels, bytes, 0, bytes.Length);
+            var bounds = videos.Select(_ => (Left: int.MaxValue, Top: int.MaxValue, Right: -1, Bottom: -1)).ToArray();
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    int i = (y * width + x) * 4;
+                    if (bytes[i] == 255 && bytes[i + 1] == 0 && bytes[i + 2] is { } k && k >= 1 && k <= videos.Count && bytes[i + 3] == 255)
+                    {
+                        (int l, int t, int r, int b) = bounds[k - 1];
+                        bounds[k - 1] = (Math.Min(l, x), Math.Min(t, y), Math.Max(r, x), Math.Max(b, y));
+                    }
+                }
+            }
+
+            for (int v = 0; v < videos.Count; v++)
+            {
+                (int l, int t, int r, int b) = bounds[v];
+                videos[v].Slot = r < 0 ? default : (l, t, r - l + 1, b - t + 1);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pixels);
+            SetVideoColors(false);
+            forceFull = true;
+        }
+    }
+
+    private bool forceFull;
+
+    private void SetVideoColors(bool visible)
+    {
+        editor = LayoutEditor_new(layout);
+        layout = IntPtr.Zero;
+        try
+        {
+            for (int v = 0; v < videos.Count; v++)
+            {
+                LayoutEditor_select(editor, (nuint)videos[v].Index);
+                float[] color = visible ? [1, 0, (v + 1) / 255f, 1] : [0, 0, 0, 0];
+                LayoutEditor_set_component_settings_value(editor, 0, SettingValues.Gradient("Plain", color, color));
+            }
+        }
+        finally
+        {
+            layout = LayoutEditor_close(editor);
+            editor = IntPtr.Zero;
         }
     }
 
@@ -393,6 +536,7 @@ public sealed class OriginalLayout : IDisposable
     {
         // The rows are ordinary Text components from here on, and stay as they are.
         records.Clear();
+        videos.Clear();
         beforeEditing = SettingsJson();
         editor = LayoutEditor_new(layout);
         if (editor == IntPtr.Zero)
@@ -538,6 +682,7 @@ public sealed class OriginalLayout : IDisposable
 
     private void Rebuild()
     {
+        SlotsStale = true;
         IntPtr created = NewTimer(session.Run);
         if (timer != IntPtr.Zero)
         {
@@ -607,6 +752,8 @@ public sealed class OriginalLayout : IDisposable
     /// </summary>
     public void Render(IntPtr pixels, int width, int height, bool everything)
     {
+        everything |= forceFull;
+        forceFull = false;
         Synchronize();
         if (IsEditing)
         {
