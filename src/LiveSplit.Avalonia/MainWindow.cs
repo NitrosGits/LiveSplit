@@ -18,6 +18,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LiveSplit.Hotkeys;
 using LiveSplit.Model;
+using static LiveSplit.Avalonia.Texts;
 using LiveSplit.Server;
 using LiveSplit.TimeFormatters;
 
@@ -26,7 +27,7 @@ namespace LiveSplit.Avalonia;
 internal sealed class MainWindow : Window
 {
     private static readonly IBrush Highlight = new SolidColorBrush(Color.Parse("#3373F4"));
-    private static readonly FilePickerFileType SplitsFiles = new("LiveSplit splits") { Patterns = ["*.lss"] };
+    private static readonly FilePickerFileType SplitsFiles = new(T("LiveSplit splits")) { Patterns = ["*.lss"] };
 
     private readonly ITimeFormatter timerFormat = new RegularTimeFormatter(TimeAccuracy.Hundredths);
     private readonly ITimeFormatter splitFormat = new SplitTimeFormatter(TimeAccuracy.Seconds);
@@ -75,6 +76,7 @@ internal sealed class MainWindow : Window
 
     public MainWindow(string path)
     {
+        Texts.Load();
         bindings = HotkeyBindings.Load(bindingsFile);
         Title = "LiveSplit";
         Icon = AppIcon();
@@ -329,16 +331,30 @@ internal sealed class MainWindow : Window
             Item("Save Layout As...", () => Run(() => SaveLayout(true)), layoutImage.Layout != null),
             new Separator(),
             Item("Settings", () => Run(EditHotkeys)),
-            Item("Language", null, false),
+            Submenu("Language", LanguageItems()),
             new Separator(),
             Item("About", () => Run(About)),
             Item("Exit", Close),
         ];
     }
 
+    private static List<object> LanguageItems()
+    {
+        // Languages are shown by their own names, which are not translated.
+        var items = new List<object> { Choice("Follow System", Texts.Setting == "", () => Texts.Choose("")) };
+        foreach (LiveSplit.Localization.AppLanguage language in Texts.Languages)
+        {
+            MenuItem item = Choice(language.DisplayName, Texts.Setting == language.Code, () => Texts.Choose(language.Code));
+            item.Header = language.DisplayName;
+            items.Add(item);
+        }
+
+        return items;
+    }
+
     private static MenuItem Item(string header, Action action, bool enabled = true)
     {
-        var item = new MenuItem { Header = header, IsEnabled = enabled };
+        var item = new MenuItem { Header = header == null ? null : T(header), IsEnabled = enabled };
         item.Click += (s, e) => action?.Invoke();
         return item;
     }
@@ -361,7 +377,7 @@ internal sealed class MainWindow : Window
 
     private static MenuItem Submenu(string header, List<object> items)
     {
-        return new MenuItem { Header = header, ItemsSource = items };
+        return new MenuItem { Header = T(header), ItemsSource = items };
     }
 
     /// <summary>
@@ -404,13 +420,13 @@ internal sealed class MainWindow : Window
 
                 if (races.Count == 0)
                 {
-                    items.Add(Item("No races right now", null, false));
+                    items.Add(Item(T("No races right now"), null, false));
                 }
             }
             catch (Exception ex)
             {
                 Options.Log.Error(ex);
-                items.Add(Item("The races could not be loaded", null, false));
+                items.Add(Item(T("The races could not be loaded"), null, false));
                 items.Add(new Separator());
             }
 
@@ -421,7 +437,7 @@ internal sealed class MainWindow : Window
                     items.Add(new Separator());
                 }
 
-                items.Add(Item("New Race...", () => Browse(newRace)));
+                items.Add(Item(T("New Race..."), () => Browse(newRace)));
             }
             else if (items[^1] is Separator)
             {
@@ -450,8 +466,8 @@ internal sealed class MainWindow : Window
     {
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open Layout",
-            FileTypeFilter = [new FilePickerFileType("Layouts") { Patterns = ["*.lsl", "*.ls1l"] }],
+            Title = T("Open Layout"),
+            FileTypeFilter = [new FilePickerFileType(T("Layouts")) { Patterns = ["*.lsl", "*.ls1l"] }],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path || session.State.CurrentPhase != TimerPhase.NotRunning)
         {
@@ -476,7 +492,7 @@ internal sealed class MainWindow : Window
         {
             layout?.Dispose();
             Options.Log.Error(ex);
-            status.Text = $"The layout could not be opened. {ex.Message}";
+            status.Text = F("The layout could not be opened. {0}", ex.Message);
             return false;
         }
 
@@ -485,7 +501,7 @@ internal sealed class MainWindow : Window
         MinWidth = MinHeight = 50;
         Width = layout.Width;
         Height = layout.Height;
-        status.Text = layout.Missing.Count == 0 ? "" : $"Not shown, as they are not ported: {string.Join(", ", layout.Missing)}";
+        status.Text = layout.Missing.Count == 0 ? "" : F("Not shown, as they are not ported: {0}", string.Join(", ", layout.Missing));
         if (layout.Missing.Count > 0)
         {
             string notice = status.Text;
@@ -533,7 +549,7 @@ internal sealed class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Options.Log.Error(ex);
-            status.Text = "The choice of layout could not be remembered.";
+            status.Text = T("The choice of layout could not be remembered.");
         }
     }
 
@@ -554,7 +570,7 @@ internal sealed class MainWindow : Window
             if (keep && saved != null)
             {
                 Remember(saved);
-                status.Text = $"Saved as {Path.GetFileName(saved)}";
+                status.Text = F("Saved as {0}", Path.GetFileName(saved));
                 DispatcherTimer.RunOnce(() => status.Text = "", TimeSpan.FromSeconds(4));
             }
         }
@@ -579,13 +595,13 @@ internal sealed class MainWindow : Window
         {
             IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save Layout",
+                Title = T("Save Layout"),
                 SuggestedFileName = Path.GetFileName(layout.IsOriginal ? path : OriginalLayout.OwnPath(path)),
                 // A layout that has been edited can no longer be written as one from Windows.
                 DefaultExtension = layout.IsOriginal ? "lsl" : "ls1l",
                 FileTypeChoices = layout.IsOriginal
-                    ? [new FilePickerFileType("LiveSplit layouts") { Patterns = ["*.lsl"] }]
-                    : [new FilePickerFileType("Edited layouts") { Patterns = ["*.ls1l"] }],
+                    ? [new FilePickerFileType(T("LiveSplit layouts")) { Patterns = ["*.lsl"] }]
+                    : [new FilePickerFileType(T("Edited layouts")) { Patterns = ["*.ls1l"] }],
             });
             path = file?.TryGetLocalPath();
         }
@@ -597,10 +613,10 @@ internal sealed class MainWindow : Window
 
         layout.Save(path, (int)Math.Round(layoutImage.Bounds.Width), (int)Math.Round(layoutImage.Bounds.Height));
         Remember(layout.FilePath);
-        status.Text = "Layout saved";
+        status.Text = T("Layout saved");
         DispatcherTimer.RunOnce(() =>
         {
-            if (status.Text == "Layout saved")
+            if (status.Text == T("Layout saved"))
             {
                 status.Text = "";
             }
@@ -720,25 +736,25 @@ internal sealed class MainWindow : Window
             if (server.ServerState == type)
             {
                 server.Stop();
-                status.Text = "Server stopped";
+                status.Text = T("Server stopped");
                 return;
             }
 
             if (type == ServerType.TCP)
             {
                 server.StartTcp();
-                status.Text = $"TCP server on port {server.Port}";
+                status.Text = F("TCP server on port {0}", server.Port);
             }
             else
             {
                 server.StartWs();
-                status.Text = $"WebSocket server on port {server.Port}, path /livesplit";
+                status.Text = F("WebSocket server on port {0}, path /livesplit", server.Port);
             }
         }
         catch (Exception ex) when (ex is SocketException or HttpListenerException)
         {
             Options.Log.Error(ex);
-            status.Text = $"Could not start the server on port {server.Port}: {ex.Message}";
+            status.Text = F("Could not start the server on port {0}: {1}", server.Port, ex.Message);
         }
     }
 
@@ -757,13 +773,13 @@ internal sealed class MainWindow : Window
             {
                 StopHotkeys();
                 File.Delete(hotkeysSetting);
-                status.Text = "Global hotkeys off";
+                status.Text = T("Global hotkeys off");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Options.Log.Error(ex);
-            status.Text = $"Failed: {ex.Message}";
+            status.Text = F("Failed: {0}", ex.Message);
         }
     }
 
@@ -772,13 +788,13 @@ internal sealed class MainWindow : Window
         try
         {
             hotkeys = GlobalHotkeys.Start(bindings, action => Dispatcher.UIThread.Post(() => HotkeyPressed(action)));
-            status.Text = "Global hotkeys on";
+            status.Text = T("Global hotkeys on");
         }
         catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException)
         {
             Options.Log.Error(ex);
             Console.Error.WriteLine(ex.Message);
-            status.Text = $"No global hotkeys. {ex.Message}";
+            status.Text = F("No global hotkeys. {0}", ex.Message);
         }
     }
 
@@ -827,7 +843,7 @@ internal sealed class MainWindow : Window
             return;
         }
 
-        status.Text = "Downloading...";
+        status.Text = T("Downloading...");
         RunSession downloaded;
         try
         {
@@ -840,8 +856,8 @@ internal sealed class MainWindow : Window
             string problem = ex switch
             {
                 ArgumentException => ex.Message,
-                HttpRequestException or TaskCanceledException => $"The splits file couldn't be downloaded.\n{ex.Message}",
-                _ => "That was not recognized as a splits file.",
+                HttpRequestException or TaskCanceledException => F("The splits file couldn't be downloaded.\n{0}", ex.Message),
+                _ => T("That was not recognized as a splits file."),
             };
             await Ask("Open Splits from URL", problem, "OK");
             return;
@@ -907,7 +923,7 @@ internal sealed class MainWindow : Window
         var dialog = new Window
         {
             Icon = Icon,
-            Title = title,
+            Title = T(title),
             SizeToContent = SizeToContent.WidthAndHeight,
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -915,14 +931,14 @@ internal sealed class MainWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (string answer in answers)
         {
-            buttons.Children.Add(Command(answer, () => dialog.Close(answer)));
+            buttons.Children.Add(Command(T(answer), () => dialog.Close(answer)));
         }
 
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(16),
             Spacing = 12,
-            Children = { new TextBlock { Text = question }, buttons },
+            Children = { new TextBlock { Text = T(question) }, buttons },
         };
 
         // Like a Windows message box, Escape dismisses without choosing anything.
@@ -966,7 +982,7 @@ internal sealed class MainWindow : Window
         {
             Options.Log.Error(ex);
             Console.Error.WriteLine(ex);
-            status.Text = $"Failed: {ex.Message}";
+            status.Text = F("Failed: {0}", ex.Message);
         }
         finally
         {
@@ -983,11 +999,11 @@ internal sealed class MainWindow : Window
 
         if (!StorageProvider.CanOpen)
         {
-            status.Text = "No file picker available. Pass the splits file on the command line.";
+            status.Text = T("No file picker available. Pass the splits file on the command line.");
             return;
         }
 
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open splits" });
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = T("Open splits") });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
         {
             await Load(path);
@@ -1009,7 +1025,7 @@ internal sealed class MainWindow : Window
         {
             IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save splits",
+                Title = T("Save splits"),
                 DefaultExtension = "lss",
                 FileTypeChoices = [SplitsFiles],
             });
@@ -1023,7 +1039,7 @@ internal sealed class MainWindow : Window
 
         session.Save(path);
         recent.Add(path);
-        status.Text = "Saved";
+        status.Text = T("Saved");
         return true;
     }
 
@@ -1144,7 +1160,7 @@ internal sealed class MainWindow : Window
 
         attempts.Text = state.Run.AttemptCount.ToString();
         (bool isLive, TimeSpan? change, System.Drawing.Color? color) = session.PreviousSegment();
-        previousLabel.Text = isLive ? "Live Segment" : "Previous Segment";
+        previousLabel.Text = isLive ? T("Live Segment") : T("Previous Segment");
         previousValue.Text = deltaFormat.Format(change);
         previousValue.Foreground = Brush(color);
 

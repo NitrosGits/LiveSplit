@@ -10,6 +10,8 @@ using Avalonia.Platform.Storage;
 using LiveSplit.Model;
 using LiveSplit.Model.RunSavers;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -33,7 +35,7 @@ internal sealed class ShareDialog : Window
     {
         this.session = session;
         this.takeScreenshot = takeScreenshot;
-        Title = "Share";
+        Title = T("Share");
         Width = 440;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -44,7 +46,7 @@ internal sealed class ShareDialog : Window
         preview.Text = ShareText.Format(session, notes.Text);
         platform.SelectionChanged += (s, e) => Describe();
 
-        var share = new Button { Content = "Share" };
+        var share = new Button { Content = T("Share") };
         share.Click += async (s, e) =>
         {
             share.IsEnabled = false;
@@ -56,14 +58,14 @@ internal sealed class ShareDialog : Window
             catch (Exception ex)
             {
                 Options.Log.Error(ex);
-                result.Text = $"The run could not be shared. {ex.Message}";
+                result.Text = F("The run could not be shared. {0}", ex.Message);
             }
             finally
             {
                 share.IsEnabled = true;
             }
         };
-        var close = new Button { Content = "Close", IsCancel = true };
+        var close = new Button { Content = T("Close"), IsCancel = true };
         close.Click += (s, e) => Close();
 
         Content = new StackPanel
@@ -87,10 +89,10 @@ internal sealed class ShareDialog : Window
     {
         description.Text = platform.SelectedItem switch
         {
-            Excel => "Exports your splits, including the history of your runs, as an Excel sheet.",
-            Twitter => "Opens a post with this text in your web browser, for you to send. To attach a picture, save a screenshot first. "
-                + "You can use $game, $category, $title, $pb, $splitname, $splittime and $delta.",
-            _ => "Saves a picture of the LiveSplit window.",
+            Excel => T("Exports your splits, including the history of your runs, as an Excel sheet."),
+            Twitter => T("Opens a post with this text in your web browser, for you to send. To attach a picture, save a screenshot first. ")
+                + T("You can use $game, $category, $title, $pb, $splitname, $splittime and $delta."),
+            _ => T("Saves a picture of the LiveSplit window."),
         };
         notes.IsVisible = preview.IsVisible = platform.SelectedItem is Twitter;
         result.Text = "";
@@ -102,14 +104,14 @@ internal sealed class ShareDialog : Window
         switch (platform.SelectedItem)
         {
             case Excel:
-                return await SaveAs("Export to Excel", "xlsx", "Excel Sheet", stream => new ExcelRunSaver().Save(session.Run, stream));
+                return await SaveAs(T("Export to Excel"), "xlsx", T("Excel Sheet"), stream => new ExcelRunSaver().Save(session.Run, stream));
             case Twitter:
                 var address = new Uri("https://twitter.com/intent/tweet?text=" + Uri.EscapeDataString(preview.Text ?? ""));
-                return await Launcher.LaunchUriAsync(address) ? "Opened in your web browser." : "No web browser could be opened.";
+                return await Launcher.LaunchUriAsync(address) ? T("Opened in your web browser.") : T("No web browser could be opened.");
             default:
                 using (Bitmap picture = takeScreenshot())
                 {
-                    return await SaveAs("Save screenshot", "png", "PNG image", stream => picture.Save(stream));
+                    return await SaveAs(T("Save screenshot"), "png", T("PNG image"), stream => picture.Save(stream));
                 }
         }
     }
@@ -131,6 +133,6 @@ internal sealed class ShareDialog : Window
         using var content = new MemoryStream();
         write(content);
         await File.WriteAllBytesAsync(path, content.ToArray());
-        return $"Saved to {path}";
+        return F("Saved to {0}", path);
     }
 }

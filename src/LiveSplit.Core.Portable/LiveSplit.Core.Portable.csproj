@@ -22,6 +22,8 @@
     <Compile Include="$(CoreDir)/TimeFormatters/**/*.cs" />
     <Compile Include="$(CoreDir)/UI/ColorExtensions.cs" />
     <Compile Include="$(CoreDir)/Options/Log.cs" />
+    <Compile Include="$(CoreDir)/Localization/AppLanguage.cs;$(CoreDir)/Localization/LanguageResolver.cs;$(CoreDir)/Localization/LocalizationKeys.cs;$(CoreDir)/Localization/UiTextCatalog.cs" />
+    <Content Include="$(CoreDir)/Localization/Locales/*.json" Link="Localization/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="$(LibPath)/livesplit-core/src/run/saver/lss_image_header.bin" LogicalName="lss_image_header.bin" />
   </ItemGroup>
 

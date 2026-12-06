@@ -11,6 +11,8 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using LiveSplit.Model;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -33,7 +35,7 @@ internal sealed class SplitsEditor : Window
     public SplitsEditor(RunEditor editor)
     {
         this.editor = editor;
-        Title = "Edit Splits";
+        Title = T("Edit Splits");
         Width = 760;
         Height = 560;
         MinWidth = 560;
@@ -41,18 +43,18 @@ internal sealed class SplitsEditor : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var details = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,110"), RowDefinitions = new RowDefinitions("Auto,Auto") };
-        Detail(details, 0, 0, "Game", Field(() => editor.GameName, x => { editor.GameName = x; return true; }));
-        Detail(details, 1, 0, "Category", Field(() => editor.CategoryName, x => { editor.CategoryName = x; return true; }));
-        Detail(details, 0, 2, "Offset", Field(() => editor.Offset, editor.TrySetOffset));
-        Detail(details, 1, 2, "Attempts", Field(() => editor.Run.AttemptCount.ToString(), editor.TrySetAttemptCount));
+        Detail(details, 0, 0, T("Game"), Field(() => editor.GameName, x => { editor.GameName = x; return true; }));
+        Detail(details, 1, 0, T("Category"), Field(() => editor.CategoryName, x => { editor.CategoryName = x; return true; }));
+        Detail(details, 0, 2, T("Offset"), Field(() => editor.Offset, editor.TrySetOffset));
+        Detail(details, 1, 2, T("Attempts"), Field(() => editor.Run.AttemptCount.ToString(), editor.TrySetAttemptCount));
 
         gameIcon.Click += (s, e) => PickIcon(editor.SetGameIcon);
-        var removeGameIcon = new MenuItem { Header = "Remove Icon" };
+        var removeGameIcon = new MenuItem { Header = T("Remove Icon") };
         removeGameIcon.Click += (s, e) => { editor.SetGameIcon(null); ShowGameIcon(); };
         gameIcon.ContextMenu = new ContextMenu { ItemsSource = new[] { removeGameIcon } };
-        ToolTip.SetTip(gameIcon, "Game icon: click to choose, right click to remove");
+        ToolTip.SetTip(gameIcon, T("Game icon: click to choose, right click to remove"));
 
-        var method = new ComboBox { ItemsSource = new[] { "Real Time", "Game Time" }, SelectedIndex = (int)editor.Method };
+        var method = new ComboBox { ItemsSource = new[] { T("Real Time"), T("Game Time") }, SelectedIndex = (int)editor.Method };
         method.SelectionChanged += (s, e) =>
         {
             editor.Method = (TimingMethod)method.SelectedIndex;
@@ -65,7 +67,7 @@ internal sealed class SplitsEditor : Window
         top.Children.Add(details);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), Margin = new Thickness(0, 8, 0, 2) };
-        string[] titles = ["Icon", "Segment Name", "Split Time", "Segment Time", "Best Segment"];
+        string[] titles = [T("Icon"), T("Segment Name"), T("Split Time"), T("Segment Time"), T("Best Segment")];
         for (int i = 0; i < titles.Length; i++)
         {
             Place(header, new TextBlock { Text = titles[i], FontWeight = FontWeight.SemiBold, Margin = new Thickness(4, 0) }, i);
@@ -75,12 +77,12 @@ internal sealed class SplitsEditor : Window
         {
             Children =
             {
-                Command("Insert Above", () => Insert(selected)),
-                Command("Insert Below", () => Insert(selected + 1)),
-                Command("Remove", RemoveSegment),
-                Command("Move Up", () => Move(-1)),
-                Command("Move Down", () => Move(1)),
-                Command("Remove Icon", () => { editor.SetIcon(selected, null); Rebuild(); }),
+                Command(T("Insert Above"), () => Insert(selected)),
+                Command(T("Insert Below"), () => Insert(selected + 1)),
+                Command(T("Remove"), RemoveSegment),
+                Command(T("Move Up"), () => Move(-1)),
+                Command(T("Move Down"), () => Move(1)),
+                Command(T("Remove Icon"), () => { editor.SetIcon(selected, null); Rebuild(); }),
                 method,
             },
         };
@@ -88,7 +90,7 @@ internal sealed class SplitsEditor : Window
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { Command("OK", () => Close(true)), Command("Cancel", () => Close(false)) },
+            Children = { Command(T("OK"), () => Close(true)), Command(T("Cancel"), () => Close(false)) },
         };
         var bottom = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Right);
@@ -245,7 +247,7 @@ internal sealed class SplitsEditor : Window
     {
         if (!editor.Remove(selected))
         {
-            message.Text = "The last segment can't be removed.";
+            message.Text = T("The last segment can't be removed.");
         }
 
         Rebuild();
@@ -264,7 +266,7 @@ internal sealed class SplitsEditor : Window
 
     private void ShowGameIcon()
     {
-        gameIcon.Content = editor.Run.GameIcon == null ? "Icon" : new Image { Source = MainWindow.Decode(editor.Run.GameIcon) };
+        gameIcon.Content = editor.Run.GameIcon == null ? T("Icon") : new Image { Source = MainWindow.Decode(editor.Run.GameIcon) };
     }
 
     private async void PickIcon(Action<System.Drawing.Image> set)
@@ -273,7 +275,7 @@ internal sealed class SplitsEditor : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Choose an icon",
+                Title = T("Choose an icon"),
                 FileTypeFilter = [FilePickerFileTypes.ImageAll],
             });
             if (files.Count == 0)
@@ -294,7 +296,7 @@ internal sealed class SplitsEditor : Window
         catch (Exception ex)
         {
             Options.Log.Error(ex);
-            message.Text = "Could not load that image.";
+            message.Text = T("Could not load that image.");
         }
     }
 }

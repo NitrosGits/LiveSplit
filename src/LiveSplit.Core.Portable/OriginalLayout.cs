@@ -34,6 +34,12 @@ public sealed class OriginalLayout : IDisposable
         "Worst Segments", "Balanced PB", "Latest Run", "None",
     ];
 
+    /// <summary>The language of the texts in layouts, as livesplit-core numbers them.</summary>
+    public static byte Language { get; private set; }
+
+    /// <summary>Takes a name like "zh-CN"; a language livesplit-core does not have gives English.</summary>
+    public static void UseLanguage(string locale) => Language = Lang_parse_locale(Encoding.UTF8.GetBytes(locale + "\0"));
+
     private IntPtr layout;
     private IntPtr layoutState;
     private IntPtr images;
@@ -241,7 +247,7 @@ public sealed class OriginalLayout : IDisposable
     }
 
     /// <summary>What the editor shows: the components and the settings of the selected one and of the layout.</summary>
-    public string EditorState() => Marshal.PtrToStringUTF8(LayoutEditor_state_as_json(editor, images, 0));
+    public string EditorState() => Marshal.PtrToStringUTF8(LayoutEditor_state_as_json(editor, images, Language));
 
     public void Select(int index) => LayoutEditor_select(editor, (nuint)index);
     public void Remove() => LayoutEditor_remove_component(editor);
@@ -440,11 +446,11 @@ public sealed class OriginalLayout : IDisposable
         Synchronize();
         if (IsEditing)
         {
-            LayoutEditor_update_layout_state(editor, layoutState, images, timer, 0);
+            LayoutEditor_update_layout_state(editor, layoutState, images, timer, Language);
         }
         else
         {
-            Layout_update_state(layout, layoutState, images, timer, 0);
+            Layout_update_state(layout, layoutState, images, timer, Language);
         }
 
         SoftwareRenderer_render(renderer, layoutState, images, pixels, (uint)width, (uint)height, (uint)width, everything);
@@ -490,7 +496,7 @@ public sealed class OriginalLayout : IDisposable
         ["Previous Segment"] = () => PreviousSegmentComponent_into_generic(PreviousSegmentComponent_new()),
         ["Segment Time"] = () => SegmentTimeComponent_into_generic(SegmentTimeComponent_new()),
         ["Separator"] = () => SeparatorComponent_into_generic(SeparatorComponent_new()),
-        ["Splits"] = () => SplitsComponent_into_generic(SplitsComponent_new(0)),
+        ["Splits"] = () => SplitsComponent_into_generic(SplitsComponent_new(Language)),
         ["Sum of Best Segments"] = () => SumOfBestComponent_into_generic(SumOfBestComponent_new()),
         ["Text"] = () => TextComponent_into_generic(TextComponent_new()),
         ["Timer"] = () => TimerComponent_into_generic(TimerComponent_new()),
@@ -500,6 +506,7 @@ public sealed class OriginalLayout : IDisposable
 
     private const string Library = "livesplit_core";
 
+    [DllImport(Library)] private static extern byte Lang_parse_locale(byte[] locale);
     [DllImport(Library)] private static extern IntPtr Layout_parse_json(byte[] json);
     [DllImport(Library)] private static extern IntPtr Layout_settings_as_json(IntPtr self);
     [DllImport(Library)] private static extern IntPtr LayoutEditor_new(IntPtr layout);

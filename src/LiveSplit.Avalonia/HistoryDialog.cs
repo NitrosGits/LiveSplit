@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -13,23 +15,23 @@ internal sealed class HistoryDialog : Window
 {
     public HistoryDialog(IReadOnlyList<string> history)
     {
-        Title = "Edit History";
+        Title = T("Edit History");
         Width = 520;
         Height = 340;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         List<string> kept = [.. history];
         var list = new ListBox { SelectionMode = SelectionMode.Multiple, ItemsSource = kept.ToList() };
-        var remove = new Button { Content = "Remove" };
+        var remove = new Button { Content = T("Remove") };
         remove.Click += (s, e) =>
         {
             var chosen = list.SelectedItems.Cast<string>().ToHashSet();
             kept.RemoveAll(chosen.Contains);
             list.ItemsSource = kept.ToList();
         };
-        var ok = new Button { Content = "OK", IsDefault = true };
+        var ok = new Button { Content = T("OK"), IsDefault = true };
         ok.Click += (s, e) => Close(kept);
-        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var cancel = new Button { Content = T("Cancel"), IsCancel = true };
         cancel.Click += (s, e) => Close(null);
 
         var closing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { ok, cancel } };

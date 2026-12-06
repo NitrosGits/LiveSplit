@@ -166,6 +166,38 @@ public class LayoutTests
     }
 
     [Fact]
+    public void LayoutsFollowTheLanguage()
+    {
+        try
+        {
+            OriginalLayout.UseLanguage("zh-CN");
+            Assert.NotEqual(0, OriginalLayout.Language);
+            using OriginalLayout layout = OriginalLayout.Load(Fixture("dark.lsl"));
+            layout.Follow(RunSession.CreateEmpty());
+            layout.BeginEdit();
+            Assert.DoesNotContain("Previous Segment", layout.EditorState());
+            layout.EndEdit(false, 1, 1);
+            Assert.True(Draws(layout));
+        }
+        finally
+        {
+            OriginalLayout.UseLanguage("en-US");
+        }
+
+        Assert.Equal(0, OriginalLayout.Language);
+    }
+
+    [Fact]
+    public void TheWindowsCatalogIsFoundNextToTheApplication()
+    {
+        LiveSplit.Localization.UiTextCatalog.Initialize(AppContext.BaseDirectory);
+        LiveSplit.Localization.AppLanguage chinese = LiveSplit.Localization.UiTextCatalog.FindLanguage("zh-CN");
+        Assert.NotNull(chinese);
+        Assert.True(LiveSplit.Localization.UiTextCatalog.TryGetTranslation("Edit Layout...", chinese, out string translated));
+        Assert.Equal("编辑布局...", translated);
+    }
+
+    [Fact]
     public void AFileThatIsNoLayoutIsRefused()
     {
         string path = Path.GetTempFileName();

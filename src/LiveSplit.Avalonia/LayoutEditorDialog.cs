@@ -8,6 +8,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using LiveSplit.Model;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -21,17 +23,17 @@ internal sealed class LayoutEditorDialog : Window
     private readonly OriginalLayout layout;
     private readonly ListBox components = new() { MinHeight = 200 };
     private readonly StackPanel settings = new() { Spacing = 6 };
-    private readonly Button add = new() { Content = "Add" };
-    private readonly Button remove = new() { Content = "Remove" };
-    private readonly Button duplicate = new() { Content = "Duplicate" };
-    private readonly Button up = new() { Content = "Up" };
-    private readonly Button down = new() { Content = "Down" };
+    private readonly Button add = new() { Content = T("Add") };
+    private readonly Button remove = new() { Content = T("Remove") };
+    private readonly Button duplicate = new() { Content = T("Duplicate") };
+    private readonly Button up = new() { Content = T("Up") };
+    private readonly Button down = new() { Content = T("Down") };
     private bool refreshing;
 
     public LayoutEditorDialog(OriginalLayout layout)
     {
         this.layout = layout;
-        Title = "Layout Editor";
+        Title = T("Layout Editor");
         Width = 760;
         Height = 600;
         MinWidth = 600;
@@ -40,7 +42,7 @@ internal sealed class LayoutEditorDialog : Window
         var kinds = new MenuFlyout();
         foreach (string name in OriginalLayout.AddableComponents)
         {
-            var item = new MenuItem { Header = name };
+            var item = new MenuItem { Header = T(name) };
             item.Click += (s, e) =>
             {
                 layout.Add(name);
@@ -74,9 +76,9 @@ internal sealed class LayoutEditorDialog : Window
         left.Children.Add(buttons);
         left.Children.Add(components);
 
-        var ok = new Button { Content = "OK", IsDefault = true, MinWidth = 80 };
+        var ok = new Button { Content = T("OK"), IsDefault = true, MinWidth = 80 };
         ok.Click += (s, e) => Close(true);
-        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80 };
+        var cancel = new Button { Content = T("Cancel"), IsCancel = true, MinWidth = 80 };
         cancel.Click += (s, e) => Close(false);
         var bottom = new StackPanel
         {
@@ -138,7 +140,7 @@ internal sealed class LayoutEditorDialog : Window
 
         settings.Children.Add(new TextBlock
         {
-            Text = heading + " settings", FontWeight = FontWeight.Bold, FontSize = 15, Margin = new Thickness(0, 8, 0, 2),
+            Text = F("{0} settings", T(heading)), FontWeight = FontWeight.Bold, FontSize = 15, Margin = new Thickness(0, 8, 0, 2),
         });
 
         for (int i = 0; i < fields.Length; i++)
@@ -204,7 +206,7 @@ internal sealed class LayoutEditorDialog : Window
             case "Color":
                 return ColourBox(Colour(value), c => set(SettingValues.Color(c)));
             case "OptionalColor":
-                return Optional(value.ValueKind == JsonValueKind.Null ? null : Colour(value), "Custom color", c => set(SettingValues.OptionalColor(c)));
+                return Optional(value.ValueKind == JsonValueKind.Null ? null : Colour(value), T("Custom color"), c => set(SettingValues.OptionalColor(c)));
             case "Gradient":
                 return Gradient(value, false, (k, a, b) => set(SettingValues.Gradient(k, a, b)));
             case "ListGradient":
@@ -212,7 +214,7 @@ internal sealed class LayoutEditorDialog : Window
             case "LayoutBackground":
                 if (value.ValueKind == JsonValueKind.Object && value.EnumerateObject().First().Name == "Image")
                 {
-                    return new TextBlock { Text = "(a picture, which cannot be changed here)", Opacity = 0.7 };
+                    return new TextBlock { Text = T("(a picture, which cannot be changed here)"), Opacity = 0.7 };
                 }
 
                 return Gradient(value, false, (k, a, b) => set(SettingValues.Gradient(k, a, b)));
@@ -225,7 +227,7 @@ internal sealed class LayoutEditorDialog : Window
             return Choice(SettingValues.ChoicesOf(kind), value.GetString(), word => set(SettingValues.Choice(kind, word)));
         }
 
-        return new TextBlock { Text = "(cannot be changed here)", Opacity = 0.7 };
+        return new TextBlock { Text = T("(cannot be changed here)"), Opacity = 0.7 };
     }
 
     private static Control Number(string kind, JsonElement value, Action<IntPtr> set)
@@ -384,8 +386,8 @@ internal sealed class LayoutEditorDialog : Window
         string Get(string name, string fallback) => custom && value.TryGetProperty(name, out JsonElement x) ? x.GetString() : fallback;
         string family = Get("family", ""), style = Get("style", "normal"), weight = Get("weight", "normal"), stretch = Get("stretch", "normal");
 
-        var use = new CheckBox { Content = "Custom font", IsChecked = custom };
-        var name = new TextBox { Text = family, Watermark = "Family name", Width = 220 };
+        var use = new CheckBox { Content = T("Custom font"), IsChecked = custom };
+        var name = new TextBox { Text = family, Watermark = T("Family name"), Width = 220 };
         var details = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         void Apply() => set(use.IsChecked == true ? SettingValues.Font(family, style, weight, stretch) : SettingValues.Font(null, null, null, null));
         name.TextChanged += (s, e) =>

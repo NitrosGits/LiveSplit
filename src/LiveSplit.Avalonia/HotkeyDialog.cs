@@ -7,6 +7,8 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using LiveSplit.Hotkeys;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -33,13 +35,13 @@ internal sealed class HotkeyDialog : Window
     public HotkeyDialog(HotkeyBindings current)
     {
         bindings = current.Copy();
-        Title = "Hotkeys";
+        Title = T("Hotkeys");
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var list = new StackPanel { Margin = new Thickness(16), Spacing = 6 };
-        list.Children.Add(new TextBlock { Text = "Click a key, then press the new one.\nBackspace removes it, Escape cancels." });
+        list.Children.Add(new TextBlock { Text = T("Click a key, then press the new one.\nBackspace removes it, Escape cancels.") });
         foreach ((HotkeyAction action, string label) in Actions)
         {
             Button button = Plain("", () => waiting = action);
@@ -48,7 +50,7 @@ internal sealed class HotkeyDialog : Window
             var row = new DockPanel { Width = 330 };
             DockPanel.SetDock(button, Dock.Right);
             row.Children.Add(button);
-            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = T(label), VerticalAlignment = VerticalAlignment.Center });
             list.Children.Add(row);
         }
 
@@ -60,9 +62,9 @@ internal sealed class HotkeyDialog : Window
             Margin = new Thickness(0, 8, 0, 0),
             Children =
             {
-                Plain("Defaults", () => bindings = HotkeyBindings.Default()),
-                Plain("OK", () => Close(bindings)),
-                Plain("Cancel", () => Close(null)),
+                Plain(T("Defaults"), () => bindings = HotkeyBindings.Default()),
+                Plain(T("OK"), () => Close(bindings)),
+                Plain(T("Cancel"), () => Close(null)),
             },
         });
         Content = list;
@@ -118,7 +120,7 @@ internal sealed class HotkeyDialog : Window
     {
         foreach ((HotkeyAction action, Button button) in buttons)
         {
-            button.Content = waiting == action ? "Press a key..." : bindings[action] ?? "None";
+            button.Content = waiting == action ? T("Press a key...") : bindings[action] ?? T("None");
         }
     }
 }

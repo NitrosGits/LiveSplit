@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 
+using static LiveSplit.Avalonia.Texts;
+
 namespace LiveSplit.Avalonia;
 
 /// <summary>
@@ -12,15 +14,15 @@ internal sealed class UrlDialog : Window
 {
     public UrlDialog()
     {
-        Title = "Open Splits from URL";
+        Title = T("Open Splits from URL");
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var address = new TextBox { Width = 380, Watermark = "https://..." };
-        var open = new Button { Content = "OK", IsDefault = true };
+        var open = new Button { Content = T("OK"), IsDefault = true };
         open.Click += (s, e) => Close(address.Text);
-        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var cancel = new Button { Content = T("Cancel"), IsCancel = true };
         cancel.Click += (s, e) => Close(null);
         Content = new StackPanel
         {
@@ -28,7 +30,7 @@ internal sealed class UrlDialog : Window
             Spacing = 10,
             Children =
             {
-                new TextBlock { Text = "URL:" },
+                new TextBlock { Text = T("URL:") },
                 address,
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 6, Children = { open, cancel } },
             },
