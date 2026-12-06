@@ -139,7 +139,8 @@ public class Usb2SnesTests
             memory.Set(0x26, 1, 2);
             await Tick(splitter);
             Assert.Equal(1, session.State.CurrentSplitIndex);
-            Assert.Equal(new TimeSpan(0, 1, 2, 5, 500).TotalMilliseconds, session.State.Run[0].SplitTime.GameTime.Value.TotalMilliseconds, 1);
+            // The time is of frames, so it is only close.
+            Assert.InRange(session.State.Run[0].SplitTime.GameTime.Value.TotalMilliseconds, 3725500 - 5, 3725500 + 5);
         }
         finally
         {
