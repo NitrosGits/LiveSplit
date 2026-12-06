@@ -25,6 +25,7 @@ internal sealed class ShareDialog : Window
     private const string ImgurName = "Imgur";
     private const string BlueskyName = "Bluesky";
     private const string TwitchName = "Twitch";
+    private const string SpeedrunName = "Speedrun.com";
 
     // Held for as long as the program runs, and never written to disk.
     private static string twitchToken;
@@ -38,7 +39,7 @@ internal sealed class ShareDialog : Window
 
     private readonly RunSession session;
     private readonly Func<Bitmap> takeScreenshot;
-    private readonly ComboBox platform = new() { ItemsSource = new[] { Screenshot, Excel, Twitter, ImgurName, BlueskyName, TwitchName }, SelectedIndex = 0, Width = 200 };
+    private readonly ComboBox platform = new() { ItemsSource = new[] { Screenshot, Excel, Twitter, ImgurName, BlueskyName, TwitchName, SpeedrunName }, SelectedIndex = 0, Width = 200 };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox notes = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 80 };
     private readonly TextBlock preview = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
@@ -116,6 +117,7 @@ internal sealed class ShareDialog : Window
             ImgurName => T("Uploads a picture of the LiveSplit window to Imgur, where anyone with the link can see it, and opens it in your web browser. The text is its description."),
             BlueskyName => T("Posts the text with a picture of the LiveSplit window to Bluesky. Sign in with your handle and an app password made at bsky.app/settings/app-passwords. The password is used once and not kept."),
             TwitchName => T("Sets the title of your Twitch stream to the text, and its game to the game of the splits if Twitch has one by that name. Share once to sign in with Twitch in your web browser, then paste the address it ends at and share again. The sign-in is kept until you close LiveSplit."),
+            SpeedrunName => T("Submits your personal best to Speedrun.com, as a run that is not verified yet. The game and category are found by their names, and the rest is asked in the next window, where nothing is sent until you press Submit."),
             _ => T("Saves a picture of the LiveSplit window."),
         };
         notes.IsVisible = preview.IsVisible = platform.SelectedItem is Twitter or ImgurName or BlueskyName or TwitchName;
@@ -140,6 +142,9 @@ internal sealed class ShareDialog : Window
                 return await ShareToBluesky();
             case TwitchName:
                 return await ShareToTwitch();
+            case SpeedrunName:
+                await new SpeedrunComDialog(session) { Icon = Icon }.ShowDialog(this);
+                return "";
             default:
                 using (Bitmap picture = takeScreenshot())
                 {
