@@ -412,6 +412,7 @@ public static class RunExtensions
         if (showVariables)
         {
             IEnumerable<string> variables = run.Metadata.VariableValueNames.Keys;
+#if !LIVESPLIT_PORTABLE
             if ((run.Metadata.GameAvailable || waitForOnlineData) && run.Metadata.Game != null)
             {
                 string categoryId = null;
@@ -422,6 +423,7 @@ public static class RunExtensions
 
                 variables = run.Metadata.Game.FullGameVariables.Where(x => x.CategoryID == null || x.CategoryID == categoryId).Select(x => x.Name);
             }
+#endif
 
             foreach (string variable in variables)
             {
@@ -449,7 +451,11 @@ public static class RunExtensions
 
         if (showRegion)
         {
+#if LIVESPLIT_PORTABLE
+            const bool doSimpleRegion = true;
+#else
             bool doSimpleRegion = !run.Metadata.GameAvailable && !waitForOnlineData;
+#endif
             if (doSimpleRegion)
             {
                 if (!string.IsNullOrEmpty(run.Metadata.RegionName))
@@ -457,16 +463,22 @@ public static class RunExtensions
                     list.Add(run.Metadata.RegionName);
                 }
             }
+#if !LIVESPLIT_PORTABLE
             else if (run.Metadata is { Region.Abbreviation.Length: > 0, Game.Regions.Count: > 1 })
             {
                 list.Add(run.Metadata.Region.Abbreviation);
             }
+#endif
         }
 
         if (showPlatform)
         {
+#if LIVESPLIT_PORTABLE
+            if (!string.IsNullOrEmpty(run.Metadata.PlatformName))
+#else
             bool doSimplePlatform = !run.Metadata.GameAvailable && !waitForOnlineData;
             if (!string.IsNullOrEmpty(run.Metadata.PlatformName) && (doSimplePlatform || run.Metadata.Game is { Platforms.Count: > 1 }))
+#endif
             {
                 if (run.Metadata.UsesEmulator)
                 {

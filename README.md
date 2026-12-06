@@ -60,6 +60,44 @@ To use Visual Studio, you must install a version that supports the .NET SDK vers
  - Cloning for the first time: `git clone --recursive https://github.com/LiveSplit/LiveSplit.git`
  - If already cloned, execute this in the root directory: `git submodule update --init --recursive`
 
+## macOS and Linux (experimental)
+
+`src/LiveSplit.Avalonia` is an early cross-platform port. It opens and saves splits files and times runs, with local and global hotkeys. It does not yet support layouts, components or auto splitters.
+
+It needs the [.NET 10.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), [Rust](https://rustup.rs/) (to build `livesplit-core`) and the git submodules.
+
+```
+dotnet test LiveSplit.Portable.slnx
+dotnet run --project src/LiveSplit.Avalonia -- path/to/splits.lss
+```
+
+To build a standalone app with the LiveSplit icon (`artifacts/package/LiveSplit.app` on macOS, or a folder containing `install-menu-entry.sh` on Linux):
+
+```
+src/LiveSplit.Avalonia/package.sh
+```
+
+| Action | Keys |
+| --- | --- |
+| Start / split | Space, Numpad 1 |
+| Reset | R, Numpad 3 |
+| Undo split | U, Numpad 8 |
+| Skip split | S, Numpad 2 |
+| Pause | P, Numpad 5 |
+| Previous / next comparison | Numpad 4 / 6 |
+| Open / save | Ctrl or Cmd + O / S |
+
+Right click the window for a menu like the Windows one. Entries for features that are not ported yet are disabled.
+
+### Global hotkeys
+
+Turn on Control -> Global Hotkeys to use the hotkeys while another program has the focus. As on Windows they start out off, and a second press within a fraction of a second is ignored. They default to Numpad 1, 3, 8, 2, 4 and 6 (as in the table above); change them under Settings, for example on a keyboard without a number pad.
+
+- **macOS:** allow LiveSplit under System Settings -> Privacy & Security -> Accessibility, then restart it. When started with `dotnet run`, the permission belongs to the terminal instead. The packaged app is only ad-hoc signed, so after rebuilding it you may have to remove and add the permission again.
+- **Linux:** members of the `input` group get the keys read directly from the keyboard. Otherwise X11 is used, where the keys don't reach other programs, and under Wayland they are only seen while an X11 program has the focus.
+
+Saving over a splits file keeps its previous contents in a `.bak` file next to it.
+
 ## Auto Splitters
 
 The documentation for how to develop, test, and submit an Auto Splitter can be found here:

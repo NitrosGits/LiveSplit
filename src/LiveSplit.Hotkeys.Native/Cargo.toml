@@ -1,0 +1,19 @@
+[package]
+name = "livesplit-hotkeys-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "livesplit_hotkeys"
+crate-type = ["cdylib"]
+
+[dependencies]
+livesplit-hotkey = { path = "../../lib/livesplit-core/crates/livesplit-hotkey" }
+
+[profile.release]
+lto = true
+strip = true
+
+# Not part of the livesplit-core workspace.
+[workspace]

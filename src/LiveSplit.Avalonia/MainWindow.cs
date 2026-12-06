@@ -1,0 +1,709 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using LiveSplit.Hotkeys;
+using LiveSplit.Model;
+using LiveSplit.TimeFormatters;
+
+namespace LiveSplit.Avalonia;
+
+internal sealed class MainWindow : Window
+{
+    private static readonly IBrush Highlight = new SolidColorBrush(Color.Parse("#3373F4"));
+    private static readonly FilePickerFileType SplitsFiles = new("LiveSplit splits") { Patterns = ["*.lss"] };
+
+    private readonly ITimeFormatter timerFormat = new RegularTimeFormatter(TimeAccuracy.Hundredths);
+    private readonly ITimeFormatter splitFormat = new SplitTimeFormatter(TimeAccuracy.Seconds);
+    private readonly ITimeFormatter deltaFormat = new DeltaTimeFormatter();
+
+    private readonly TextBlock game = Centered(20);
+    private readonly TextBlock category = Centered(15);
+    private readonly TextBlock timer = new() { FontSize = 52, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly TextBlock status = Centered(12);
+    private readonly Image gameIcon = new() { Width = 40, Height = 40, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly TextBlock attempts = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock previousLabel = new();
+    private readonly TextBlock previousValue = new() { FontWeight = FontWeight.SemiBold };
+    private readonly StackPanel rows = new();
+    private readonly ScrollViewer scroll;
+
+    private readonly RecentFiles recent = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "LiveSplit", "recent-splits.txt"));
+
+    private readonly string hotkeysSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "LiveSplit", "global-hotkeys.txt");
+
+    private readonly string bindingsFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "LiveSplit", "hotkeys.txt");
+
+    private HotkeyBindings bindings;
+    private GlobalHotkeys hotkeys;
+    private RunSession session = RunSession.CreateEmpty();
+    private (TextBlock Delta, TextBlock Time, Border Row)[] cells;
+    private readonly Dictionary<int, IBrush> brushes = [];
+    private bool closeConfirmed;
+    private bool busy;
+    private int shownIndex = int.MinValue;
+
+    public MainWindow(string path)
+    {
+        bindings = HotkeyBindings.Load(bindingsFile);
+        Title = "LiveSplit";
+        Icon = AppIcon();
+        Width = 360;
+        Height = 600;
+        MinWidth = 260;
+        MinHeight = 240;
+
+        var header = new DockPanel { Margin = new Thickness(8) };
+        DockPanel.SetDock(gameIcon, Dock.Left);
+        DockPanel.SetDock(attempts, Dock.Right);
+        header.Children.Add(gameIcon);
+        header.Children.Add(attempts);
+        header.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { game, category } });
+
+        var previous = new DockPanel();
+        DockPanel.SetDock(previousValue, Dock.Right);
+        previous.Children.Add(previousValue);
+        previous.Children.Add(previousLabel);
+        var buttons = new WrapPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children =
+            {
+                Command("Open", () => Run(Open)),
+                Command("Save", () => Run(() => Save())),
+                Command("Split", Split),
+                Command("Undo", () => session.Timer.UndoSplit()),
+                Command("Skip", () => session.Timer.SkipSplit()),
+                Command("Pause", () => session.Timer.Pause()),
+                Command("Reset", Reset),
+            },
+        };
+        var footer = new StackPanel { Margin = new Thickness(8), Spacing = 6, Children = { timer, previous, buttons, status } };
+        scroll = new ScrollViewer { Content = rows };
+
+        var menu = new ContextMenu();
+        menu.Opening += (s, e) => menu.ItemsSource = MenuItems();
+
+        // A background, even a transparent one, lets right clicks on empty space open the menu.
+        var root = new DockPanel { Background = Brushes.Transparent, ContextMenu = menu };
+        DockPanel.SetDock(header, Dock.Top);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(header);
+        root.Children.Add(footer);
+        root.Children.Add(scroll);
+        Content = root;
+
+        AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
+        Closing += ConfirmClose;
+        Show(session);
+
+        Closed += (s, e) => StopHotkeys();
+        var refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (s, e) => Refresh());
+        refresh.Start();
+
+        if (path != null)
+        {
+            Opened += (s, e) => Run(() => Load(path));
+        }
+
+        // After loading, which clears the status line that may have to explain a failure.
+        if (File.Exists(hotkeysSetting))
+        {
+            Opened += (s, e) => StartHotkeys();
+        }
+    }
+
+    private static WindowIcon AppIcon()
+    {
+        using Stream stream = AssetLoader.Open(new Uri("avares://LiveSplit.Avalonia/Assets/Icon.ico"));
+        return new WindowIcon(stream);
+    }
+
+    private static Bitmap Decode(System.Drawing.Image icon)
+    {
+        if (icon == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = new MemoryStream(icon.Data);
+            return new Bitmap(stream);
+        }
+        catch (Exception ex)
+        {
+            // An icon in a format that can't be decoded is left out, not an error.
+            Options.Log.Error(ex);
+            return null;
+        }
+    }
+
+    private IBrush Brush(System.Drawing.Color? color)
+    {
+        System.Drawing.Color value = color ?? session.State.LayoutSettings.TextColor;
+        if (!brushes.TryGetValue(value.ToArgb(), out IBrush brush))
+        {
+            brushes[value.ToArgb()] = brush = new SolidColorBrush(unchecked((uint)value.ToArgb()));
+        }
+
+        return brush;
+    }
+
+    private static TextBlock Centered(double size)
+    {
+        return new TextBlock { FontSize = size, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    }
+
+    private static Button Command(string label, Action action)
+    {
+        // Not focusable, so that Space always reaches the timer instead of pressing a button.
+        var button = new Button { Content = label, Focusable = false, Margin = new Thickness(2) };
+        button.Click += (s, e) => action();
+        return button;
+    }
+
+    private void HandleKey(object sender, KeyEventArgs e)
+    {
+        bool command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (KeyNames.From(e) is { } key && bindings.Find(key) is { } bound)
+        {
+            // While global hotkeys run, the hook already reports this key.
+            if (hotkeys == null)
+            {
+                GlobalHotkeys.Apply(bound, session.Timer, Reset);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        // Keys that always work while this window has the focus, unless they are bound to something else.
+        Action action = (command, e.Key) switch
+        {
+            (true, Key.O) => () => Run(Open),
+            (true, Key.S) => () => Run(() => Save()),
+            (false, Key.Space) => Split,
+            (false, Key.R) => Reset,
+            (false, Key.U) => () => session.Timer.UndoSplit(),
+            (false, Key.S) => () => session.Timer.SkipSplit(),
+            (false, Key.P) => () => session.Timer.Pause(),
+            _ => null,
+        };
+
+        if (action != null)
+        {
+            action();
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// The right click menu, laid out like the one in the Windows version. Entries for
+    /// features that are not ported yet are shown disabled.
+    /// </summary>
+    private List<object> MenuItems()
+    {
+        LiveSplitState state = session.State;
+
+        var open = new List<object>();
+        foreach (string path in recent.Load())
+        {
+            // A TextBlock, because underscores in a string header mark access keys.
+            var item = Item(null, () => Run(() => OpenRecent(path)));
+            item.Header = new TextBlock { Text = Path.GetFileNameWithoutExtension(path) };
+            ToolTip.SetTip(item, path);
+            open.Add(item);
+        }
+
+        if (open.Count > 0)
+        {
+            open.Add(new Separator());
+        }
+
+        open.Add(Item("From File...", () => Run(Open)));
+        open.Add(Item("From URL...", null, false));
+        open.Add(new Separator());
+        open.Add(Item("Edit History", null, false));
+
+        var control = new List<object>
+        {
+            Item(state.CurrentPhase == TimerPhase.NotRunning ? "Start" : "Split", Split,
+                state.CurrentPhase is TimerPhase.NotRunning or TimerPhase.Running),
+            Item("Reset", Reset, state.CurrentPhase != TimerPhase.NotRunning),
+            Item("Undo Split", () => session.Timer.UndoSplit(), state.CurrentSplitIndex > 0),
+            Item("Skip Split", () => session.Timer.SkipSplit(),
+                state.CurrentPhase is TimerPhase.Running or TimerPhase.Paused && state.CurrentSplitIndex < state.Run.Count - 1),
+            Item(state.CurrentPhase == TimerPhase.Paused ? "Resume" : "Pause", () => session.Timer.Pause(),
+                state.CurrentPhase is TimerPhase.Running or TimerPhase.Paused),
+            Item("Undo All Pauses", () => session.Timer.UndoAllPauses(), state.PauseTime != null),
+            new Separator(),
+            Check("Global Hotkeys", File.Exists(hotkeysSetting), ToggleHotkeys),
+            Item("Start TCP Server", null, false),
+            Item("Start WebSocket Server", null, false),
+        };
+
+        var compare = new List<object>();
+        foreach (string name in state.Run.Comparisons)
+        {
+            // As on Windows, the user's own comparisons come first, set apart from the generated ones.
+            if (compare.Count == state.Run.CustomComparisons.Count)
+            {
+                compare.Add(new Separator());
+            }
+
+            compare.Add(Choice(name, state.CurrentComparison == name, () => state.CurrentComparison = name));
+        }
+
+        compare.Add(new Separator());
+        compare.Add(Choice("Real Time", state.CurrentTimingMethod == TimingMethod.RealTime,
+            () => state.CurrentTimingMethod = TimingMethod.RealTime));
+        compare.Add(Choice("Game Time", state.CurrentTimingMethod == TimingMethod.GameTime,
+            () => state.CurrentTimingMethod = TimingMethod.GameTime));
+
+        return
+        [
+            Item("Edit Splits...", null, false),
+            Submenu("Open Splits", open),
+            Item("Save Splits", () => Run(() => Save())),
+            Item("Save Splits As...", () => Run(() => Save(true))),
+            Item("Close Splits", () => Run(CloseSplits)),
+            new Separator(),
+            Submenu("Control", control),
+            Submenu("Compare Against", compare),
+            new Separator(),
+            Item("Share...", null, false),
+            Item("racetime.gg Races", null, false),
+            Item("SRL Races", null, false),
+            new Separator(),
+            Item("Edit Layout...", null, false),
+            Item("Open Layout", null, false),
+            Item("Save Layout", null, false),
+            Item("Save Layout As...", null, false),
+            new Separator(),
+            Item("Settings", () => Run(EditHotkeys)),
+            Item("Language", null, false),
+            new Separator(),
+            Item("About", () => Run(About)),
+            Item("Exit", Close),
+        ];
+    }
+
+    private static MenuItem Item(string header, Action action, bool enabled = true)
+    {
+        var item = new MenuItem { Header = header, IsEnabled = enabled };
+        item.Click += (s, e) => action?.Invoke();
+        return item;
+    }
+
+    private static MenuItem Choice(string header, bool chosen, Action action)
+    {
+        MenuItem item = Item(header, action);
+        item.ToggleType = MenuItemToggleType.Radio;
+        item.IsChecked = chosen;
+        return item;
+    }
+
+    private static MenuItem Check(string header, bool isChecked, Action action)
+    {
+        MenuItem item = Item(header, action);
+        item.ToggleType = MenuItemToggleType.CheckBox;
+        item.IsChecked = isChecked;
+        return item;
+    }
+
+    private static MenuItem Submenu(string header, List<object> items)
+    {
+        return new MenuItem { Header = header, ItemsSource = items };
+    }
+
+    private async Task EditHotkeys()
+    {
+        // Stopped meanwhile, as keys taken by the hook might not reach the dialog.
+        StopHotkeys();
+        try
+        {
+            if (await new HotkeyDialog(bindings) { Icon = Icon }.ShowDialog<HotkeyBindings>(this) is { } changed)
+            {
+                bindings = changed;
+                bindings.Save(bindingsFile);
+            }
+        }
+        finally
+        {
+            if (File.Exists(hotkeysSetting))
+            {
+                StartHotkeys();
+            }
+        }
+    }
+
+    private void ToggleHotkeys()
+    {
+        try
+        {
+            // Follows the saved setting, so that it can be turned off even while the hotkeys fail to start.
+            if (!File.Exists(hotkeysSetting))
+            {
+                // Remembered even if it fails, so that it takes effect once permission is granted.
+                File.WriteAllText(hotkeysSetting, "enabled");
+                StartHotkeys();
+            }
+            else
+            {
+                StopHotkeys();
+                File.Delete(hotkeysSetting);
+                status.Text = "Global hotkeys off";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Options.Log.Error(ex);
+            status.Text = $"Failed: {ex.Message}";
+        }
+    }
+
+    private void StartHotkeys()
+    {
+        try
+        {
+            hotkeys = GlobalHotkeys.Start(bindings, action => Dispatcher.UIThread.Post(() => HotkeyPressed(action)));
+            status.Text = "Global hotkeys on";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException)
+        {
+            Options.Log.Error(ex);
+            Console.Error.WriteLine(ex.Message);
+            status.Text = $"No global hotkeys. {ex.Message}";
+        }
+    }
+
+    private void StopHotkeys()
+    {
+        hotkeys?.Dispose();
+        hotkeys = null;
+    }
+
+    private void HotkeyPressed(HotkeyAction action)
+    {
+        // Ignored while a question or file picker is open.
+        if (!busy && hotkeys != null)
+        {
+            GlobalHotkeys.Apply(action, session.HotkeyTimer, Reset);
+        }
+    }
+
+    private async Task OpenRecent(string path)
+    {
+        if (await OfferToSave())
+        {
+            await Load(path);
+        }
+    }
+
+    private async Task CloseSplits()
+    {
+        if (await OfferToSave())
+        {
+            Show(RunSession.CreateEmpty());
+            status.Text = "";
+        }
+    }
+
+    public void ShowAbout()
+    {
+        Run(About);
+    }
+
+    private Task About()
+    {
+        return Ask("About LiveSplit", "LiveSplit for macOS and Linux (experimental port)", "OK");
+    }
+
+    private void Reset()
+    {
+        Run(ConfirmReset);
+    }
+
+    /// <returns>Whether the timer is now reset.</returns>
+    private async Task<bool> ConfirmReset()
+    {
+        string answer = session.HasNewBestTimes()
+            ? await Ask("Update Times?", "You have beaten some of your best times.\nDo you want to update them?", "Yes", "No", "Cancel")
+            : "Yes";
+
+        if (answer is "Yes" or "No")
+        {
+            session.Timer.Reset(answer == "Yes");
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<string> Ask(string title, string question, params string[] answers)
+    {
+        var dialog = new Window
+        {
+            Icon = Icon,
+            Title = title,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (string answer in answers)
+        {
+            buttons.Children.Add(Command(answer, () => dialog.Close(answer)));
+        }
+
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 12,
+            Children = { new TextBlock { Text = question }, buttons },
+        };
+
+        // Like a Windows message box, Escape dismisses without choosing anything.
+        dialog.KeyDown += (s, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                dialog.Close(null);
+            }
+        };
+
+        return await dialog.ShowDialog<string>(this);
+    }
+
+    private void Split()
+    {
+        switch (session.State.CurrentPhase)
+        {
+            case TimerPhase.NotRunning: session.Timer.Start(); break;
+            case TimerPhase.Paused: session.Timer.Pause(); break;
+            default: session.Timer.Split(); break;
+        }
+    }
+
+    /// <summary>
+    /// Runs a file operation, one at a time, and reports its failure in the window.
+    /// </summary>
+    private async void Run(Func<Task> operation)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            await operation();
+        }
+        catch (Exception ex)
+        {
+            Options.Log.Error(ex);
+            Console.Error.WriteLine(ex);
+            status.Text = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task Open()
+    {
+        if (!await OfferToSave())
+        {
+            return;
+        }
+
+        if (!StorageProvider.CanOpen)
+        {
+            status.Text = "No file picker available. Pass the splits file on the command line.";
+            return;
+        }
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open splits" });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
+        {
+            await Load(path);
+        }
+    }
+
+    private Task Load(string path)
+    {
+        Show(RunSession.Load(path));
+        recent.Add(path);
+        status.Text = "";
+        return Task.CompletedTask;
+    }
+
+    private async Task<bool> Save(bool choosePath = false)
+    {
+        string path = choosePath ? null : session.Run.FilePath;
+        if (string.IsNullOrEmpty(path))
+        {
+            IStorageFile file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save splits",
+                DefaultExtension = "lss",
+                FileTypeChoices = [SplitsFiles],
+            });
+            path = file?.TryGetLocalPath();
+        }
+
+        if (path == null)
+        {
+            return false;
+        }
+
+        session.Save(path);
+        recent.Add(path);
+        status.Text = "Saved";
+        return true;
+    }
+
+    /// <returns>Whether it is fine to discard the current run now.</returns>
+    private async Task<bool> OfferToSave()
+    {
+        // Finish any attempt first, so that its times are part of what gets saved.
+        if (session.State.CurrentPhase != TimerPhase.NotRunning && !await ConfirmReset())
+        {
+            return false;
+        }
+
+        if (!session.Run.HasChanged)
+        {
+            return true;
+        }
+
+        return await Ask("Unsaved changes", "Save changes to your splits?", "Save", "Discard", "Cancel") switch
+        {
+            "Save" => await Save(),
+            "Discard" => true,
+            _ => false,
+        };
+    }
+
+    private void ConfirmClose(object sender, WindowClosingEventArgs e)
+    {
+        if (closeConfirmed || !session.Run.HasChanged)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        Run(async () =>
+        {
+            if (await OfferToSave())
+            {
+                closeConfirmed = true;
+                Close();
+            }
+        });
+    }
+
+    private void Show(RunSession next)
+    {
+        session = next;
+        IRun run = session.Run;
+        game.Text = run.GameName;
+        category.Text = run.CategoryName;
+        gameIcon.Source = Decode(run.GameIcon);
+        gameIcon.IsVisible = gameIcon.Source != null;
+        Bitmap[] icons = run.Select(x => Decode(x.Icon)).ToArray();
+        bool anyIcons = icons.Any(x => x != null);
+        rows.Children.Clear();
+        cells = new (TextBlock, TextBlock, Border)[run.Count];
+        shownIndex = int.MinValue;
+
+        for (int i = 0; i < run.Count; i++)
+        {
+            var name = new TextBlock { Text = run[i].Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var delta = new TextBlock { Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            var time = new TextBlock { Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            var line = new DockPanel();
+            DockPanel.SetDock(time, Dock.Right);
+            DockPanel.SetDock(delta, Dock.Right);
+            line.Children.Add(time);
+            line.Children.Add(delta);
+            if (anyIcons)
+            {
+                // Segments without an icon keep the space, so that the names stay aligned.
+                var icon = new Image { Source = icons[i], Width = 20, Height = 20, Margin = new Thickness(0, 0, 6, 0) };
+                DockPanel.SetDock(icon, Dock.Left);
+                line.Children.Add(icon);
+            }
+
+            line.Children.Add(name);
+
+            var row = new Border { Child = line, Padding = new Thickness(8, 3) };
+            rows.Children.Add(row);
+            cells[i] = (delta, time, row);
+        }
+
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        LiveSplitState state = session.State;
+        TimingMethod method = state.CurrentTimingMethod;
+        string comparison = state.CurrentComparison;
+        // Like the Windows timer, fall back to real time while there is no game time.
+        timer.Text = timerFormat.Format(state.CurrentTime[method] ?? state.CurrentTime.RealTime);
+
+        for (int i = 0; i < cells.Length; i++)
+        {
+            ISegment segment = state.Run[i];
+            bool done = state.CurrentPhase != TimerPhase.NotRunning && i < state.CurrentSplitIndex;
+            TimeSpan? target = segment.Comparisons[comparison][method];
+            TimeSpan? delta = done ? segment.SplitTime[method] - target : null;
+
+            cells[i].Time.Text = splitFormat.Format(done ? segment.SplitTime[method] : target);
+            cells[i].Delta.Text = delta == null ? "" : deltaFormat.Format(delta);
+            cells[i].Delta.Foreground = Brush(delta == null ? null
+                : LiveSplitStateHelper.GetSplitColor(state, delta, i, true, true, comparison, method));
+            cells[i].Row.Background = i == state.CurrentSplitIndex ? Highlight : Brushes.Transparent;
+        }
+
+        attempts.Text = state.Run.AttemptCount.ToString();
+        (bool isLive, TimeSpan? change, System.Drawing.Color? color) = session.PreviousSegment();
+        previousLabel.Text = isLive ? "Live Segment" : "Previous Segment";
+        previousValue.Text = deltaFormat.Format(change);
+        previousValue.Foreground = Brush(color);
+
+        if (shownIndex != state.CurrentSplitIndex)
+        {
+            shownIndex = state.CurrentSplitIndex;
+            if (shownIndex >= 0 && shownIndex < cells.Length)
+            {
+                cells[shownIndex].Row.BringIntoView();
+            }
+            else if (shownIndex < 0)
+            {
+                scroll.Offset = default;
+            }
+        }
+    }
+}

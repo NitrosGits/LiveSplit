@@ -5,6 +5,7 @@ namespace LiveSplit.Options;
 
 public static class Log
 {
+#if !LIVESPLIT_PORTABLE
     static Log()
     {
         try
@@ -26,6 +27,7 @@ public static class Log
         }
         catch { }
     }
+#endif
 
     public static void Error(Exception ex)
     {

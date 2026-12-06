@@ -50,10 +50,12 @@ public class DoubleTapPrevention : ITimerModel
 
     protected bool CheckDoubleTap()
     {
+#if !LIVESPLIT_PORTABLE
         if (!CurrentState.Settings.HotkeyProfiles[CurrentState.CurrentHotkeyProfile].DoubleTapPrevention)
         {
             return true;
         }
+#endif
 
         if (CurrentState.CurrentPhase == TimerPhase.Ended)
         {

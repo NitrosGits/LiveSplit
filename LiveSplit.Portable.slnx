@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/LiveSplit.Core.Portable/LiveSplit.Core.Portable.csproj" />
+  <Project Path="src/LiveSplit.Avalonia/LiveSplit.Avalonia.csproj" />
+  <Project Path="test/LiveSplit.Portable.Tests/LiveSplit.Portable.Tests.csproj" />
+</Solution>

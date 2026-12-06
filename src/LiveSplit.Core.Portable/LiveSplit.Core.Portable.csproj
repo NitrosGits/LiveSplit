@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The cross-platform subset of LiveSplit.Core. Sources are linked, not copied. -->
+  <PropertyGroup>
+    <!-- Kept apart from the Windows build, whose output folder holds other versions of some libraries. -->
+    <OutputPath>$(ArtifactsPath)/portable/$(Configuration.ToLowerInvariant())</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>LiveSplit</RootNamespace>
+    <DefineConstants>$(DefineConstants);LIVESPLIT_PORTABLE</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <CoreDir>../LiveSplit.Core</CoreDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(CoreDir)/LiveSplitCore.g.cs" />
+    <Compile Include="$(CoreDir)/Model/**/*.cs"
+             Exclude="$(CoreDir)/Model/Input/**;$(CoreDir)/Model/RunSavers/ExcelRunSaver.cs;$(CoreDir)/Model/AutoSplitter*.cs;$(CoreDir)/Model/RunMetadata.cs" />
+    <Compile Include="$(CoreDir)/TimeFormatters/**/*.cs" />
+    <Compile Include="$(CoreDir)/UI/ColorExtensions.cs" />
+    <Compile Include="$(CoreDir)/Options/Log.cs" />
+    <EmbeddedResource Include="$(LibPath)/livesplit-core/src/run/saver/lss_image_header.bin" LogicalName="lss_image_header.bin" />
+  </ItemGroup>
+
+  <!-- Build the native timing and hotkey libraries for this machine and copy it next to whatever references this project. -->
+  <PropertyGroup>
+    <CargoTargetDir>$(ArtifactsPath)/cargo</CargoTargetDir>
+    <NativeLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">liblivesplit_core.dylib</NativeLibName>
+    <NativeLibName Condition="$([MSBuild]::IsOSPlatform('Linux'))">liblivesplit_core.so</NativeLibName>
+    <NativeLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">livesplit_core.dll</NativeLibName>
+    <HotkeysLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">liblivesplit_hotkeys.dylib</HotkeysLibName>
+    <HotkeysLibName Condition="$([MSBuild]::IsOSPlatform('Linux'))">liblivesplit_hotkeys.so</HotkeysLibName>
+    <HotkeysLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">livesplit_hotkeys.dll</HotkeysLibName>
+  </PropertyGroup>
+
+  <Target Name="BuildLiveSplitCoreNative" BeforeTargets="AssignTargetPaths">
+    <Exec Command="cargo build --release -p livesplit-core-capi --manifest-path &quot;$(LibPath)/livesplit-core/Cargo.toml&quot; --target-dir &quot;$(CargoTargetDir)&quot;" />
+    <Exec Command="cargo build --release --manifest-path &quot;$(SrcPath)/LiveSplit.Hotkeys.Native/Cargo.toml&quot; --target-dir &quot;$(CargoTargetDir)&quot;" />
+    <ItemGroup>
+      <None Include="$(CargoTargetDir)/release/$(HotkeysLibName)" Link="$(HotkeysLibName)" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="$(CargoTargetDir)/release/$(NativeLibName)" Link="$(NativeLibName)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+</Project>

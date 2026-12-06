@@ -1,5 +1,4 @@
 ﻿using System.IO;
-using System.Runtime.Serialization.Formatters.Binary;
 using System.Xml;
 
 using static LiveSplit.UI.SettingsHelper;
@@ -75,8 +74,6 @@ public class XMLRunSaver : IRunSaver
         XmlElement segmentElement = document.CreateElement("Segments");
         parent.AppendChild(segmentElement);
 
-        var bf = new BinaryFormatter();
-
         foreach (ISegment segment in run)
         {
             XmlElement splitElement = document.CreateElement("Segment");
@@ -108,10 +105,15 @@ public class XMLRunSaver : IRunSaver
         }
 
         XmlElement autoSplitterSettings = document.CreateElement("AutoSplitterSettings");
+#if LIVESPLIT_PORTABLE
+        // Auto splitters can't run here, so keep their settings as they were loaded.
+        autoSplitterSettings.InnerXml = run.AutoSplitterSettings?.InnerXml ?? string.Empty;
+#else
         if (run.IsAutoSplitterActive())
         {
             autoSplitterSettings.InnerXml = run.AutoSplitter.Component.GetSettings(document).InnerXml;
         }
+#endif
 
         parent.AppendChild(autoSplitterSettings);
 
