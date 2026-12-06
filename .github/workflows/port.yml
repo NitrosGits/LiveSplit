@@ -1,0 +1,61 @@
+name: macOS and Linux port
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+  push:
+    branches:
+      - 'linux-macos-support'
+      - 'avalonia-port'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS (Apple silicon), os: macos-latest, rid: osx-arm64 }
+          - { name: macOS (Intel), os: macos-15-intel, rid: osx-x64 }
+          - { name: Linux (x64), os: ubuntu-latest, rid: linux-x64 }
+          - { name: Linux (arm64), os: ubuntu-24.04-arm, rid: linux-arm64 }
+
+    steps:
+      - name: Checkout LiveSplit
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Set up .NET environment
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            lib/livesplit-core -> ../../artifacts/cargo
+            src/LiveSplit.Hotkeys.Native -> ../../artifacts/cargo
+
+      - name: Run tests
+        run: dotnet test -v m LiveSplit.Portable.slnx
+
+      - name: Build the app
+        run: src/LiveSplit.Avalonia/package.sh
+
+      # Archived, as uploading files one by one loses their permissions.
+      - name: Archive the app
+        run: tar -czf "LiveSplit-${{ matrix.rid }}.tar.gz" -C artifacts/package .
+
+      - name: Upload the app as an artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: LiveSplit-${{ matrix.rid }}
+          path: LiveSplit-${{ matrix.rid }}.tar.gz
